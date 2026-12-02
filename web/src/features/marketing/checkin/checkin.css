@@ -53,6 +53,13 @@ For commercial licensing, please contact support@quantumnous.com
   font-size: 0.7rem;
   font-weight: 500;
 }
+.marketing-checkin-calendar .marketing-checkin-today-mark {
+  position: absolute;
+  inset-inline-end: 0.55rem;
+  top: 0.5rem;
+  display: flex;
+  color: var(--primary);
+}
 .marketing-checkin-calendar .marketing-checkin-icon {
   display: flex;
   align-items: center;
@@ -112,6 +119,10 @@ For commercial licensing, please contact support@quantumnous.com
   .marketing-checkin-calendar .marketing-checkin-date {
     inset-inline-start: 0.35rem;
     top: 0.4rem;
+  }
+  .marketing-checkin-calendar .marketing-checkin-today-mark {
+    inset-inline-end: 0.35rem;
+    top: 0.35rem;
   }
   .marketing-checkin-calendar .marketing-checkin-icon {
     width: 1.4rem;

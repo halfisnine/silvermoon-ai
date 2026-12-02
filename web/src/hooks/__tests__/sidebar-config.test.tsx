@@ -458,14 +458,14 @@ describe('marketing navigation', () => {
     '/marketing-admin/pools',
     '/marketing-admin/rewards',
   ])(
-    'direct access to %s keeps all three links under Marketing in the settings sidebar',
+    'direct access to %s keeps all four links under Marketing in the settings sidebar',
     async (path) => {
       const client = await navigation(path, ROLE.SUPER_ADMIN)
       expect(screen.getByLabelText('Navigation view')).toHaveTextContent(
         'system-settings'
       )
       const marketing = screen.getByRole('region', { name: 'Marketing' })
-      expect(marketing.querySelectorAll('a')).toHaveLength(3)
+      expect(marketing.querySelectorAll('a')).toHaveLength(4)
       expect(
         screen.getByRole('link', { name: 'Marketing activities' })
       ).toHaveAttribute('href', '/marketing-admin/activities')
@@ -473,6 +473,9 @@ describe('marketing navigation', () => {
         'href',
         '/marketing-admin/pools'
       )
+      expect(
+        screen.getByRole('link', { name: 'Gift management' })
+      ).toHaveAttribute('href', '/marketing-admin/gifts')
       expect(
         screen.getByRole('link', { name: 'Marketing reward records' })
       ).toHaveAttribute('href', '/marketing-admin/rewards')

@@ -311,14 +311,52 @@ test('calendar distinguishes signed, make-up, future and today cells and signs f
     screen.getByRole('button', { name: /November 24.*Not yet available/ })
   ).toBeDisabled()
   const today = screen.getByRole('button', {
-    name: /November 23.*Check in now/,
+    name: /November 23.*Today.*Not checked in.*Check in now/,
   })
   expect(today).toHaveAttribute('aria-current', 'date')
+  expect(today).toHaveAttribute('data-signed', 'false')
+  expect(within(today).getByTitle('Today')).toBeVisible()
+  expect(within(today).getByText('Not checked in')).toBeVisible()
   expect(today).toBeEnabled()
   await userEvent.setup().click(today)
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith('/api/user/checkin', {}, { params: {} })
   )
+})
+
+test('calendar shows an unsigned today even when check-in is unavailable', async () => {
+  vi.spyOn(api, 'get').mockImplementation(async (url) =>
+    envelope(
+      url === '/api/user/checkin' ? { ...checkin, can_checkin: false } : {}
+    )
+  )
+  await view(<CheckinPage />)
+  const today = await screen.findByRole('button', {
+    name: /November 23.*Today.*Not checked in/,
+  })
+  expect(today).toHaveAttribute('aria-current', 'date')
+  expect(today).toHaveAttribute('data-signed', 'false')
+  expect(within(today).getByText('Not checked in')).toBeVisible()
+  expect(today).toBeDisabled()
+})
+
+test('calendar shows a signed today separately from the current date', async () => {
+  vi.spyOn(api, 'get').mockImplementation(async (url) =>
+    envelope(
+      url === '/api/user/checkin'
+        ? { ...checkin, can_checkin: false, checked_in_today: true }
+        : {}
+    )
+  )
+  await view(<CheckinPage />)
+  const today = await screen.findByRole('button', {
+    name: /November 23.*Today.*Checked in/,
+  })
+  expect(today).toHaveAttribute('aria-current', 'date')
+  expect(today).toHaveAttribute('data-signed', 'true')
+  expect(within(today).getByTitle('Today')).toBeVisible()
+  expect(within(today).getByText('Checked in')).toBeVisible()
+  expect(today).toBeDisabled()
 })
 
 test('calendar arrow keys move from today to a make-up date and Enter opens confirmation', async () => {

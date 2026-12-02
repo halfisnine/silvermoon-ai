@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   CalendarCheck,
+  CalendarDays,
   Check,
   Circle,
   LockKeyhole,
@@ -57,9 +58,7 @@ function CheckinDay(props: ComponentProps<typeof DayButton>) {
   const makeup = state.makeup.has(date)
   // Another activity may still allow an action on a date already recorded elsewhere.
   const signed =
-    !makeup &&
-    !(today && state.canCheckin) &&
-    (state.signed.has(date) || (today && state.checkedIn))
+    !makeup && (state.signed.has(date) || (today && state.checkedIn))
   let label = t('Not checked in')
   let Icon = Circle
   if (date > state.today) {
@@ -72,9 +71,6 @@ function CheckinDay(props: ComponentProps<typeof DayButton>) {
   } else if (makeup) {
     label = t('Make-up available')
     Icon = RotateCcw
-  } else if (today) {
-    label = state.canCheckin ? t('Check in now') : t('Today')
-    Icon = CalendarCheck
   }
   const dayLabel = new Intl.DateTimeFormat(toIntlLocale(i18n.language), {
     year: 'numeric',
@@ -84,7 +80,7 @@ function CheckinDay(props: ComponentProps<typeof DayButton>) {
   return (
     <CalendarDayButton
       {...props}
-      aria-label={`${dayLabel} · ${label}`}
+      aria-label={`${dayLabel} · ${today ? `${t('Today')} · ` : ''}${label}${today && state.canCheckin ? ` · ${t('Check in now')}` : ''}`}
       aria-current={today ? 'date' : undefined}
       className='marketing-checkin-day'
       data-signed={signed}
@@ -95,14 +91,17 @@ function CheckinDay(props: ComponentProps<typeof DayButton>) {
       <span className='marketing-checkin-date'>
         {formatNumber(props.day.date.getDate(), toIntlLocale(i18n.language))}
       </span>
+      {today && !outside && (
+        <span className='marketing-checkin-today-mark' title={t('Today')}>
+          <CalendarDays className='size-3.5' aria-hidden='true' />
+        </span>
+      )}
       {!outside && (
         <>
           <span className='marketing-checkin-icon'>
             <Icon className='size-4 sm:size-5' aria-hidden='true' />
           </span>
-          <span className='marketing-checkin-day-label'>
-            {today && state.canCheckin ? t('Check-in') : label}
-          </span>
+          <span className='marketing-checkin-day-label'>{label}</span>
         </>
       )}
     </CalendarDayButton>
@@ -222,6 +221,13 @@ export function CheckinCalendarView(props: {
           </span>
           <span className='flex items-center gap-1.5'>
             <Circle className='text-primary size-3.5' aria-hidden='true' />
+            {t('Not checked in')}
+          </span>
+          <span className='flex items-center gap-1.5'>
+            <CalendarDays
+              className='text-primary size-3.5'
+              aria-hidden='true'
+            />
             {t('Today')}
           </span>
         </div>
