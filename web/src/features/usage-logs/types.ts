@@ -524,6 +524,7 @@ export interface UserInfo {
   display_name?: string
   quota: number
   used_quota: number
+  balance_breakdown?: { gift_quota: number; origin_verified: boolean }
   request_count: number
   group?: string
   aff_code?: string

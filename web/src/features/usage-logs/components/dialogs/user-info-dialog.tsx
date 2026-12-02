@@ -50,6 +50,12 @@ export function UserInfoDialog({
 }: UserInfoDialogProps) {
   const { t } = useTranslation()
   const [userInfo, setUserInfo] = useState<UserInfo | null>(null)
+  let balanceLabel = t('Balance')
+  if (userInfo?.balance_breakdown) {
+    balanceLabel = userInfo.balance_breakdown.origin_verified
+      ? t('Remaining paid amount')
+      : t('Unverified balance')
+  }
   const [isLoading, setIsLoading] = useState(false)
 
   const fetchUserInfo = useCallback(
@@ -110,9 +116,15 @@ export function UserInfoDialog({
           {/* Balance Info */}
           <div className='grid grid-cols-2 gap-4'>
             <InfoItem
-              label={t('Balance')}
+              label={balanceLabel}
               value={formatQuota(userInfo.quota)}
             />
+            {userInfo.balance_breakdown && (
+              <InfoItem
+                label={t('Remaining gift amount')}
+                value={formatQuota(userInfo.balance_breakdown.gift_quota)}
+              />
+            )}
             <InfoItem
               label={t('Used Quota')}
               value={formatQuota(userInfo.used_quota)}

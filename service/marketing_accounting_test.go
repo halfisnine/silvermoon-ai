@@ -54,6 +54,13 @@ func TestMarketingAccountingReads(t *testing.T) {
 			common.SetDatabaseTypes(dialect, dialect)
 			t.Cleanup(func() { model.DB, model.LOG_DB = oldDB, oldLog; common.SetDatabaseTypes(oldMain, oldLogType) })
 			require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.MarketingAccount{}, &model.MarketingGift{}, &model.MarketingFunding{}, &model.MarketingAllocation{}, &model.MarketingLedgerEntry{}, &model.MarketingDebit{}, &model.MarketingFundingOperation{}, &model.MarketingTokenHold{}, &model.MarketingUsageProjection{}, &model.MarketingActivityReward{}, &model.MarketingLotteryAward{}, &model.MarketingActivity{}, &model.MarketingLotteryPool{}, &model.MarketingDispatch{}, &model.MarketingRealtimeRound{}, &model.MarketingPayment{}, &model.TopUp{}, &model.Redemption{}, &model.MarketingActivityFact{}, &model.MarketingMaintenanceOperation{}, &model.MarketingFactSequence{}, &model.MarketingInvitation{}, &model.MarketingActivityDecision{}, &model.MarketingActivityDeliveryCursor{}, &model.MarketingActivityProgress{}, &model.Task{}, &model.Midjourney{}, &model.MarketingLotteryOperation{}, &model.MarketingLotteryChance{}, &model.MarketingLotteryDraw{}))
+			versionQuery := "SELECT version()"
+			if dialect == common.DatabaseTypeSQLite {
+				versionQuery = "SELECT sqlite_version()"
+			}
+			var version string
+			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+			t.Logf("database: %s %s", dialect, version)
 			oldUnits, oldRate, oldGeneral := common.QuotaPerUnit, operation_setting.USDExchangeRate, *operation_setting.GetGeneralSetting()
 			common.QuotaPerUnit = 100
 			operation_setting.USDExchangeRate = 1
@@ -77,6 +84,28 @@ func TestMarketingAccountingReads(t *testing.T) {
 			start, err := time.ParseInLocation("2006-01", month, location)
 			require.NoError(t, err)
 			money := model.MarketingMoneySnapshot{Amount: "1.5", QuotaPerUnit: "100", CurrencyPerUnit: "1", Currency: "CNY"}
+			t.Run("administrator balance distinguishes verified gifts from legacy origin", func(t *testing.T) {
+				verified := model.User{Username: "balance" + tag, AffCode: "b" + tag, Quota: 250}
+				legacy := model.User{Username: "legacy" + tag, AffCode: "l" + tag, Quota: 300}
+				require.NoError(t, db.Create(&verified).Error)
+				require.NoError(t, db.Create(&legacy).Error)
+				require.NoError(t, db.Create(&model.MarketingAccount{UserID: verified.Id, OriginState: "verified", PaymentHistory: model.MarketingPaymentHistoryNone, PaymentHistoryEvidence: "registration:balance"}).Error)
+				require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+					_, err := model.GrantMarketingGift(tx, model.MarketingGiftInput{UserID: verified.Id, Kind: "registration", Reference: "balance-gift-" + tag, GrantedAt: now - 10, ExpiresAt: now + 100, Money: model.MarketingMoneySnapshot{Amount: "0.75", QuotaPerUnit: "100", CurrencyPerUnit: "1", Currency: "CNY"}})
+					return err
+				}))
+				require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+					_, err := model.GrantMarketingGift(tx, model.MarketingGiftInput{UserID: verified.Id, Kind: "registration", Reference: "expired-balance-gift-" + tag, GrantedAt: now - 20, ExpiresAt: now - 1, Money: model.MarketingMoneySnapshot{Amount: "0.1", QuotaPerUnit: "100", CurrencyPerUnit: "1", Currency: "CNY"}})
+					return err
+				}))
+				users := []*model.User{&verified, &legacy, &other}
+				require.NoError(t, PopulateAdminUserBalances(context.Background(), users))
+				assert.Equal(t, int64(75), verified.BalanceBreakdown.GiftQuota)
+				assert.True(t, verified.BalanceBreakdown.OriginVerified)
+				assert.Zero(t, legacy.BalanceBreakdown.GiftQuota)
+				assert.False(t, legacy.BalanceBreakdown.OriginVerified)
+				assert.True(t, other.BalanceBreakdown.OriginVerified)
+			})
 			var gift *model.MarketingGift
 			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 				var e error

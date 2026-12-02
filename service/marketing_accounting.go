@@ -330,6 +330,50 @@ func ReadMarketingWallet(ctx context.Context, userID int) (any, error) {
 	return result, err
 }
 
+// PopulateAdminUserBalances adds a page-sized balance projection without one
+// query per user. A missing or unreviewed origin is never labeled as paid.
+func PopulateAdminUserBalances(ctx context.Context, users []*model.User) error {
+	if len(users) == 0 {
+		return nil
+	}
+	ids := make([]int, 0, len(users))
+	for _, user := range users {
+		ids = append(ids, user.Id)
+		user.BalanceBreakdown = &model.UserBalanceBreakdown{}
+	}
+	return model.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var accounts []model.MarketingAccount
+		if err := tx.Select("user_id", "origin_state").Where("user_id IN ?", ids).Find(&accounts).Error; err != nil {
+			return err
+		}
+		byUser := make(map[int]*model.UserBalanceBreakdown, len(users))
+		for _, user := range users {
+			byUser[user.Id] = user.BalanceBreakdown
+		}
+		for _, account := range accounts {
+			byUser[account.UserID].OriginVerified = account.OriginState == "verified"
+		}
+		var gifts []struct {
+			UserID    int   `gorm:"column:user_id"`
+			GiftQuota int64 `gorm:"column:gift_quota"`
+		}
+		err := tx.Model(&model.MarketingGift{}).
+			Select("user_id, SUM(remaining_quota) AS gift_quota").
+			Where("user_id IN ? AND (expires_at = ? OR expires_at > ?)", ids, 0, time.Now().Unix()).
+			Group("user_id").Scan(&gifts).Error
+		if err != nil {
+			return err
+		}
+		for _, gift := range gifts {
+			if gift.GiftQuota < 0 || gift.GiftQuota > common.MaxWalletQuota {
+				return model.ErrMarketingReview
+			}
+			byUser[gift.UserID].GiftQuota = gift.GiftQuota
+		}
+		return nil
+	})
+}
+
 // ReadMarketingAccounting is owner-scoped for users. Administrators can query
 // unresolved requests even when the independent usage-log database is absent.
 func ReadMarketingAccounting(ctx context.Context, actorID int, admin bool, id int64, f MarketingAccountingFilter) (any, error) {
