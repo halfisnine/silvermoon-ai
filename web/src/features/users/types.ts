@@ -44,6 +44,9 @@ export const userSchema = z.object({
   email: z.string().optional(),
   quota: z.number(),
   used_quota: z.number(),
+  balance_breakdown: z
+    .object({ gift_quota: z.number(), origin_verified: z.boolean() })
+    .optional(),
   request_count: z.number(),
   group: z.string(),
   aff_code: z.string().optional(),

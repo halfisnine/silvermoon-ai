@@ -134,6 +134,7 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/redemption-codes': { section: 'admin', module: 'redemption' },
   '/marketing-admin/activities': { section: 'admin', module: 'marketing' },
   '/marketing-admin/pools': { section: 'admin', module: 'marketing' },
+  '/marketing-admin/gifts': { section: 'admin', module: 'marketing' },
   '/marketing-admin/rewards': { section: 'admin', module: 'marketing' },
   '/subscriptions': { section: 'admin', module: 'subscription' },
   '/system-settings': { section: 'admin', module: 'setting' },

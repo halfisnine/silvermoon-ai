@@ -65,7 +65,11 @@ await i18n.init({
   initAsync: false,
 })
 
-function QuotaTable(props: { remaining: number; used: number }) {
+function QuotaTable(props: {
+  remaining: number
+  used: number
+  balance?: { gift_quota: number; origin_verified: boolean }
+}) {
   const columns = useUsersColumns().filter((column) =>
     ['quota', 'used_quota'].includes(
       column.id ?? ('accessorKey' in column ? String(column.accessorKey) : '')
@@ -82,6 +86,7 @@ function QuotaTable(props: { remaining: number; used: number }) {
         status: 1,
         quota: props.remaining,
         used_quota: props.used,
+        balance_breakdown: props.balance,
         request_count: 0,
         group: 'default',
       } as User,
@@ -118,6 +123,38 @@ function QuotaTable(props: { remaining: number; used: number }) {
     </table>
   )
 }
+
+it('shows paid and gift balances separately when the wallet origin is verified', async () => {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QuotaTable
+        remaining={1900}
+        used={1100}
+        balance={{ gift_quota: 500, origin_verified: true }}
+      />
+    </I18nextProvider>
+  )
+  expect(screen.getByText('Gift credit')).toBeInTheDocument()
+  expect(screen.getByText('0.001')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: /Gift credit/ }))
+  expect(
+    within(screen.getByRole('dialog')).getByText('Remaining gift amount')
+  ).toBeInTheDocument()
+})
+
+it('marks a legacy balance as unverified instead of calling it paid', async () => {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QuotaTable
+        remaining={100000000}
+        used={0}
+        balance={{ gift_quota: 0, origin_verified: false }}
+      />
+    </I18nextProvider>
+  )
+  expect(screen.getByText('Unverified balance')).toBeInTheDocument()
+  expect(screen.queryByText('Remaining paid amount')).not.toBeInTheDocument()
+})
 
 beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})

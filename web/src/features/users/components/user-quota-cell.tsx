@@ -27,6 +27,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 type UserQuotaCellProps = {
   remaining: number
   used: number
+  balance?: { gift_quota: number; origin_verified: boolean }
 }
 
 export function UserQuotaCell(props: UserQuotaCellProps) {
@@ -35,26 +36,49 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
 
   const { meta: currency } = getCurrencyDisplay()
   const quotaUnit = currency.kind === 'tokens' ? t('Tokens') : currency.symbol
-  const hasQuota = props.remaining !== 0 || props.used !== 0
+  const hasQuota =
+    props.remaining !== 0 ||
+    props.used !== 0 ||
+    (props.balance?.gift_quota ?? 0) !== 0
   const formattedRemaining = formatQuotaWithCurrency(props.remaining, {
     showSymbol: false,
   })
   const formattedUsed = formatQuotaWithCurrency(props.used, {
     showSymbol: false,
   })
+  const formattedGift = props.balance
+    ? formatQuotaWithCurrency(props.balance.gift_quota, { showSymbol: false })
+    : null
+  let balanceLabel = t('Available Balance')
+  if (props.balance) {
+    balanceLabel = props.balance.origin_verified
+      ? t('Paid')
+      : t('Unverified balance')
+  }
+  const details = [
+    {
+      label: props.balance?.origin_verified
+        ? t('Remaining paid amount')
+        : balanceLabel,
+      value: formattedRemaining,
+    },
+    ...(formattedGift === null
+      ? []
+      : [{ label: t('Remaining gift amount'), value: formattedGift }]),
+    { label: t('Total Used'), value: formattedUsed },
+  ]
+  let triggerLabel = t('No Quota')
+  if (hasQuota) {
+    const giftPart =
+      formattedGift === null ? '' : `${t('Gift credit')} ${formattedGift}; `
+    triggerLabel = `${balanceLabel} ${formattedRemaining}; ${giftPart}${t('Used amount')} ${formattedUsed}`
+  }
 
   return (
     <QuotaDetailsPopover
       title={`${t('Quota')} (${quotaUnit})`}
-      triggerLabel={
-        hasQuota
-          ? `${t('Available Balance')} ${formattedRemaining}; ${t('Used amount')} ${formattedUsed}`
-          : t('No Quota')
-      }
-      details={[
-        { label: t('Available Balance'), value: formattedRemaining },
-        { label: t('Total Used'), value: formattedUsed },
-      ]}
+      triggerLabel={triggerLabel}
+      details={details}
     >
       {hasQuota ? (
         <span className='grid min-w-0 grid-cols-1 gap-y-1 text-sm tabular-nums'>
@@ -64,8 +88,22 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
               props.remaining === 0 && 'text-muted-foreground'
             )}
           >
+            {props.balance && (
+              <span className='text-muted-foreground mr-1 text-xs font-normal'>
+                {balanceLabel}
+              </span>
+            )}
             {formattedRemaining}
           </span>
+          {formattedGift !== null && (
+            <span
+              data-table-text='secondary'
+              className='text-muted-foreground flex items-baseline gap-1 text-xs font-normal'
+            >
+              <span>{t('Gift credit')}</span>
+              <span>{formattedGift}</span>
+            </span>
+          )}
           <span
             data-table-text='secondary'
             className='text-muted-foreground flex items-baseline gap-1 text-xs font-normal'

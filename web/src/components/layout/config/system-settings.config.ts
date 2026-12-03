@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 import {
   Activity,
-  ClipboardList,
   Box,
   Route,
   CreditCard,
@@ -87,22 +86,18 @@ function getSystemSettingsNavGroups(
             {
               title: t('Marketing activities'),
               url: '/marketing-admin/activities',
-              icon: Activity,
             },
             {
               title: t('Prize pools'),
               url: '/marketing-admin/pools',
-              icon: Box,
             },
             {
               title: t('Gift management'),
               url: '/marketing-admin/gifts',
-              icon: CreditCard,
             },
             {
               title: t('Marketing reward records'),
               url: '/marketing-admin/rewards',
-              icon: ClipboardList,
             },
           ],
         },
