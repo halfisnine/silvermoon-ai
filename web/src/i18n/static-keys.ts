@@ -29,6 +29,7 @@ export const STATIC_I18N_KEYS = [
   'Gift amount exceeds the recipient wallet limit',
   'Gift delivery failed; retry this batch',
   'Administrator gift',
+  'System initialization gift',
 
   'The adjusted price is outside the supported range.',
   'This expression cannot be adjusted automatically. Keep the source price or edit it manually.',

@@ -333,6 +333,9 @@ func marketingUserGiftView(tx *gorm.DB, gift model.MarketingGift, now int64) (Ma
 }
 
 func marketingGiftSourceKey(kind string) string {
+	if kind == "system_initialization" {
+		return "System initialization gift"
+	}
 	if kind == "admin_gift" {
 		return "Administrator gift"
 	}
