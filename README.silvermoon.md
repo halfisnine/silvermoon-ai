@@ -26,7 +26,7 @@
 | custom/main 提交、目标为该分支的 PR | 是 | 否 |
 | 自有版本标签 v* | 是 | 是 |
 | 在 custom/main 手动运行 | 是 | 仅勾选 publish 时 |
-| 在 codex/* 功能分支手动运行 | 是 | 仅勾选 publish 时，上传 candidate-完整提交 标签 |
+| 在 `YYYYMMDD_*` 工作分支手动运行（兼容既有 `codex/*`） | 是 | 仅勾选 publish 时，上传 candidate-完整提交 标签 |
 
 不要推送官方版本标签来触发自有发布。正式发布使用新的自有版本标签，不移动旧标签。
 合并前的验证使用功能分支手动候选构建，不需要创建版本标签或先合并主分支。
@@ -44,7 +44,7 @@ GitHub 仓库需设置 `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`。
 
 ## 合并前验证候选镜像
 
-1. 推送 `codex/*` 功能分支。仅推送该分支不会自动构建或发布镜像。
+1. 推送 `YYYYMMDD_*` 工作分支（兼容既有 `codex/*`）。仅推送该分支不会自动构建或发布镜像。
 2. 在 GitHub Actions 打开 **Silvermoon AI build and publish**，点击 **Run workflow**，
    在分支下拉框中选择该功能分支，勾选 `publish` 后手动运行。不要选择 `custom/main`。
 3. 等待测试、构建、镜像启动检查和 Docker Hub 上传全部成功。

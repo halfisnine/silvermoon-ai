@@ -90,6 +90,50 @@ type MarketingGift struct {
 
 func (MarketingGift) TableName() string { return "marketing_v2_gifts" }
 
+// CreateInitialRootUser records the installation grant as a gift, never paid
+// cash or a registration/payment event. The caller supplies the hashed password
+// and a conversion snapshot for the original initialization grant.
+func CreateInitialRootUser(tx *gorm.DB, user *User, money MarketingMoneySnapshot, now int64) error {
+	if tx == nil || tx.Statement == nil {
+		return ErrMarketingTransaction
+	}
+	if _, ok := tx.Statement.ConnPool.(gorm.TxCommitter); !ok {
+		return ErrMarketingTransaction
+	}
+	if user == nil || user.Id != 0 || user.Role != common.RoleRootUser || user.Status != common.UserStatusEnabled || now <= 0 {
+		return ErrMarketingInput
+	}
+	quota, err := money.Quota()
+	if err != nil || quota != int64(user.Quota) {
+		return ErrMarketingInput
+	}
+	// Serialize competing installers through an existing shared database row.
+	// SQLite's transaction retry handles competing read-to-write upgrades.
+	var sequence MarketingFactSequence
+	if err = lockForUpdate(tx).First(&sequence, 1).Error; err != nil {
+		return err
+	}
+	var roots []User
+	if err = lockForUpdate(tx).Select("id").Where("role = ?", common.RoleRootUser).Find(&roots).Error; err != nil {
+		return err
+	}
+	if len(roots) != 0 {
+		return ErrMarketingConflict
+	}
+	created := *user
+	created.Quota, created.CreatedAt = 0, now
+	if err = tx.Create(&created).Error; err != nil {
+		return err
+	}
+	const reference = "system-initialization:root"
+	account := MarketingAccount{UserID: created.Id, OriginState: "verified", PaymentHistory: MarketingPaymentHistoryNone, PaymentHistoryEvidence: reference}
+	if err = tx.Create(&account).Error; err != nil {
+		return err
+	}
+	_, err = GrantMarketingGift(tx, MarketingGiftInput{UserID: created.Id, Kind: "system_initialization", Reference: reference, GrantedAt: now, Money: money})
+	return err
+}
+
 type MarketingFunding struct {
 	Realtime             bool   `gorm:"not null"`
 	RealtimeClosed       bool   `gorm:"not null"`
@@ -366,7 +410,7 @@ func grantMarketingGift(tx *gorm.DB, input MarketingGiftInput, quota int64, dige
 		return nil, ErrMarketingInput
 	}
 	switch input.Kind {
-	case "registration", "checkin", "recharge", "invitation", "lottery", "admin_gift":
+	case "registration", "checkin", "recharge", "invitation", "lottery", "admin_gift", "system_initialization":
 	default:
 		return nil, ErrMarketingInput
 	}
