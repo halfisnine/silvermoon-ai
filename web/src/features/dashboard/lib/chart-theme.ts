@@ -38,24 +38,6 @@ const packages: Record<
     panel: string
   }
 > = {
-  default: {
-    palette: [
-      '#78618f',
-      '#557e9b',
-      '#438b80',
-      '#b58a48',
-      '#b56883',
-      '#6471aa',
-      '#b77754',
-      '#7d8b52',
-      '#955f72',
-      '#668b9a',
-    ],
-    text: '#35415f',
-    muted: '#686079',
-    grid: '#77738e26',
-    panel: '#fcfaff',
-  },
   'silvermoon-dream': {
     palette: [
       '#8b6caf',

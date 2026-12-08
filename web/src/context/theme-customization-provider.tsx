@@ -110,8 +110,7 @@ export function ThemeCustomizationProvider(props: {
     THEME_PRESETS.find((item) => item.value === preset) ?? THEME_PRESETS[0]
 
   useLayoutEffect(() => {
-    const value = preset === 'default' ? null : preset
-    applyAttribute('data-theme-preset', value)
+    applyAttribute('data-theme-preset', preset)
     document.documentElement.dataset.themePackage = preset
     applyAttribute('data-theme-font', 'system')
     applyAttribute('data-theme-radius', null)

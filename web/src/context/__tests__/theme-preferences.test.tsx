@@ -92,7 +92,10 @@ describe('complete theme packages', () => {
     render(<Fixture />)
     expect(document.documentElement).toHaveClass('light')
     expect(document.documentElement).not.toHaveClass('dark')
-    expect(document.body).not.toHaveAttribute('data-theme-preset')
+    expect(document.body).toHaveAttribute(
+      'data-theme-preset',
+      'silvermoon-dream'
+    )
     expect(document.body).toHaveAttribute('data-theme-font', 'system')
     expect(document.body).not.toHaveAttribute('data-theme-radius')
     expect(document.body).toHaveAttribute('data-theme-scale', 'lg')
@@ -121,8 +124,17 @@ describe('complete theme packages', () => {
         'aria-checked',
         'true'
       )
-      await user.click(screen.getByRole('menuitemradio', { name: 'Default' }))
-      expect(document.body).not.toHaveAttribute('data-theme-preset')
+      expect(screen.getAllByRole('menuitemradio')).toHaveLength(2)
+      expect(
+        screen.queryByRole('menuitemradio', { name: 'Default' })
+      ).not.toBeInTheDocument()
+      await user.click(
+        screen.getByRole('menuitemradio', { name: 'Silvermoon Dream' })
+      )
+      expect(document.body).toHaveAttribute(
+        'data-theme-preset',
+        'silvermoon-dream'
+      )
       expect(document.body).toHaveAttribute('data-theme-scale', 'lg')
       await user.click(screen.getByRole('radio', { name }))
       first.unmount()
@@ -139,26 +151,32 @@ describe('complete theme packages', () => {
     }
   )
   it('persists reset and leaves unrelated preferences alone', async () => {
-    localStorage.setItem(keys.package, 'silvermoon-dream')
+    localStorage.setItem(keys.package, 'crimson-clouds')
     localStorage.setItem('unrelated', 'keep')
     const user = userEvent.setup()
     const first = render(<Fixture />)
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     first.unmount()
     render(<Fixture />)
-    expect(screen.getByRole('radio', { name: 'Default' })).toHaveAttribute(
-      'aria-checked',
-      'true'
-    )
+    expect(
+      screen.getByRole('radio', { name: 'Silvermoon Dream' })
+    ).toHaveAttribute('aria-checked', 'true')
     expect(localStorage.getItem(keys.package)).toBeNull()
     expect(localStorage.getItem('unrelated')).toBe('keep')
   })
-  it.each(['', 'unknown', 'rose-garden'])(
-    'falls back for invalid package %j',
+  it.each(['', 'default', 'unknown', 'rose-garden'])(
+    'uses Silvermoon Dream for retired or invalid package %j',
     (value) => {
       localStorage.setItem(keys.package, value)
       render(<Fixture />)
-      expect(document.body).not.toHaveAttribute('data-theme-preset')
+      expect(document.body).toHaveAttribute(
+        'data-theme-preset',
+        'silvermoon-dream'
+      )
+      expect(screen.getAllByRole('radio')).toHaveLength(2)
+      expect(
+        screen.getByRole('radio', { name: 'Silvermoon Dream' })
+      ).toHaveAttribute('aria-checked', 'true')
     }
   )
   it('remains usable when storage reads/writes fail', async () => {
@@ -169,14 +187,19 @@ describe('complete theme packages', () => {
     }
     const user = userEvent.setup()
     render(<Fixture />)
-    expect(document.body).not.toHaveAttribute('data-theme-preset')
-    await user.click(screen.getByRole('radio', { name: 'Silvermoon Dream' }))
     expect(document.body).toHaveAttribute(
       'data-theme-preset',
       'silvermoon-dream'
     )
+    await user.click(
+      screen.getByRole('radio', { name: 'Crimson Moon, Flowing Clouds' })
+    )
+    expect(document.body).toHaveAttribute('data-theme-preset', 'crimson-clouds')
     await user.click(screen.getByRole('button', { name: 'Reset' }))
-    expect(document.body).not.toHaveAttribute('data-theme-preset')
+    expect(document.body).toHaveAttribute(
+      'data-theme-preset',
+      'silvermoon-dream'
+    )
   })
   it('preserves a selected package during frontend cache initialization', () => {
     localStorage.setItem(keys.package, 'silvermoon-dream')

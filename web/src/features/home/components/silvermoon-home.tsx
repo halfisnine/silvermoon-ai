@@ -106,30 +106,7 @@ export function SilvermoonHome() {
           endpoint={endpoint}
           loading={loading}
           description={route?.description}
-        >
-          <div className='silvermoon-support-actions'>
-            <Button
-              variant='outline'
-              render={
-                docsLink ? (
-                  <a
-                    href={docsLink}
-                    target='_blank'
-                    rel='noopener noreferrer'
-                  />
-                ) : undefined
-              }
-              onClick={docsLink ? undefined : () => setGuideOpen(true)}
-            >
-              {docsLink ? t('Docs') : t('Setup guide')}
-              <ArrowUpRight aria-hidden='true' />
-            </Button>
-            <Button variant='outline' render={<Link to='/about' />}>
-              {t('About')}
-              <ArrowUpRight aria-hidden='true' />
-            </Button>
-          </div>
-        </SilvermoonIntegration>
+        />
         {status?.announcements_enabled !== false && (
           <AnnouncementsPanel compact />
         )}
