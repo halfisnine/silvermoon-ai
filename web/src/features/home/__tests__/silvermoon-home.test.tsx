@@ -25,7 +25,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -240,13 +240,22 @@ describe('Silvermoon homepage', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('uses a configured HTTPS documentation URL', async () => {
+  it('keeps the hero documentation link without Docs or About actions in quick integration', async () => {
     status.docs_link = 'https://docs.example/start'
     await renderHome()
-    expect(await screen.findByRole('button', { name: 'Docs' })).toHaveAttribute(
-      'href',
-      'https://docs.example/start'
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: 'First visit? Read the setup guide',
+        })
+      ).toHaveAttribute('href', 'https://docs.example/start')
     )
+    const integration = screen.getByRole('region', {
+      name: 'Your next request starts here.',
+    })
+    expect(
+      within(integration).queryByText(/^(Docs|About|Setup guide)$/)
+    ).not.toBeInTheDocument()
   })
 })
 

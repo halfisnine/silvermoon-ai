@@ -547,17 +547,6 @@ body:not([data-theme-preset])
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-.silvermoon-integration-bottom {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 18px;
-}
-.silvermoon-integration-bottom .silvermoon-support-actions {
-  margin-top: 0;
-}
 .silvermoon-kicker {
   font-size: 10px;
   letter-spacing: 2px;
@@ -589,15 +578,6 @@ body:not([data-theme-preset])
   font-size: 12px;
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
-}
-.silvermoon-support-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 20px;
-}
-.silvermoon-support-actions [data-slot='button'] {
-  min-height: 44px;
 }
 .silvermoon-news {
   display: flex;

@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CodeBlockFrame } from '@/components/ai-elements/code-block'
@@ -34,7 +33,6 @@ interface SilvermoonIntegrationProps {
   endpoint: string
   loading: boolean
   description?: string
-  children: ReactNode
 }
 
 export function SilvermoonIntegration(props: SilvermoonIntegrationProps) {
@@ -123,7 +121,6 @@ export function SilvermoonIntegration(props: SilvermoonIntegrationProps) {
             </p>
           </>
         )}
-        <div className='silvermoon-integration-bottom'>{props.children}</div>
       </div>
     </section>
   )
