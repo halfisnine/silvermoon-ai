@@ -20,11 +20,10 @@
     <script>
       ;(function () {
         var surfaces = {
-          default: '#eeedf6',
           'silvermoon-dream': '#f1ecf8',
           'crimson-clouds': '#f7eaf0',
         }
-        var theme = 'default'
+        var theme = 'silvermoon-dream'
         try {
           var saved = localStorage.getItem('silvermoon:theme:v1:package')
           if (Object.prototype.hasOwnProperty.call(surfaces, saved))
@@ -44,10 +43,8 @@
 
   <body>
     <script>
-      if (document.documentElement.dataset.themePackage !== 'default') {
-        document.body.dataset.themePreset =
-          document.documentElement.dataset.themePackage
-      }
+      document.body.dataset.themePreset =
+        document.documentElement.dataset.themePackage
       document.body.dataset.themeFont = 'system'
     </script>
     <div id="root" translate="no" class="notranslate"></div>

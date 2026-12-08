@@ -69,28 +69,39 @@ describe('theme before React mounts', () => {
       ).toHaveAttribute('content', surface)
     }
   )
-  it.each([null, 'unknown', 'dark', 'rose-garden', '__proto__', 'toString'])(
-    'uses default for %j, ignoring legacy dark and OS mode',
+  it.each([
+    null,
+    'default',
+    'unknown',
+    'dark',
+    'rose-garden',
+    '__proto__',
+    'toString',
+  ])(
+    'uses Silvermoon Dream for %j, ignoring retired themes and OS mode',
     (value) => {
       if (value !== null) localStorage.setItem(keys.package, value)
       localStorage.setItem(keys.mode, 'dark')
       boot()
       expect(document.documentElement).toHaveAttribute(
         'data-theme-package',
-        'default'
+        'silvermoon-dream'
       )
-      expect(document.body).not.toHaveAttribute('data-theme-preset')
+      expect(document.body).toHaveAttribute(
+        'data-theme-preset',
+        'silvermoon-dream'
+      )
       expect(document.documentElement).toHaveClass('light')
     }
   )
-  it('renders default even when storage is blocked', () => {
+  it('renders Silvermoon Dream even when storage is blocked', () => {
     vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
       throw new Error('blocked')
     })
     boot()
     expect(document.documentElement).toHaveAttribute(
       'data-theme-package',
-      'default'
+      'silvermoon-dream'
     )
     expect(document.documentElement).toHaveClass('light')
   })

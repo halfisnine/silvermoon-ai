@@ -19,15 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 /** A package owns its palette, typography, radius and decorative surfaces. */
 export const THEME_PRESETS = [
   {
-    value: 'default',
-    artwork: '/silvermoon/moonlight.webp',
-    width: 1254,
-    height: 1254,
-    surface: '#eeedf6',
-    name: 'Default',
-    description: 'Moon-white canvas and a dusk-blue sidebar.',
-  },
-  {
     value: 'silvermoon-dream',
     artwork: '/silvermoon/moonlight.webp',
     width: 1254,
@@ -58,7 +49,7 @@ export type ThemeCustomization = {
   contentLayout: ContentLayout
 }
 export const DEFAULT_THEME_CUSTOMIZATION: ThemeCustomization = {
-  preset: 'default',
+  preset: 'silvermoon-dream',
   radius: 'default',
   scale: 'default',
   contentLayout: 'full',
