@@ -1668,6 +1668,7 @@
     "Control which models are exposed and which groups may use them.": "公開するモデルと、それらを利用できるグループを制御します。",
     "Controls catalog visibility. Channel availability is configured separately.": "カタログでの表示を制御します。チャネルの可用性は別途設定します。",
     "Controls how much the model thinks before answering": "モデルが回答前に考える深さを制御します",
+    "Controls public access to rankings. Administrators can still view rankings when disabled.": "ランキングの一般公開を制御します。無効にしても、管理者はランキングを閲覧できます。",
     "Controls randomness and creativity": "ランダム性と創造性を調整します",
     "Controls visibility in the model square. Channel status and existing API access are unchanged.": "モデル広場での表示を制御します。チャネルの有効状態と既存の API アクセス権限には影響しません。",
     "Controls whether user verification (biometrics/PIN) is required during Passkey flows.": "Passkeyフロー中にユーザー認証（生体認証/PIN）が必要かどうかを制御します。",

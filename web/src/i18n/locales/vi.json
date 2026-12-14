@@ -1668,6 +1668,7 @@
     "Control which models are exposed and which groups may use them.": "Kiểm soát mô hình được hiển thị và nhóm nào có thể sử dụng chúng.",
     "Controls catalog visibility. Channel availability is configured separately.": "Kiểm soát hiển thị trong danh mục. Khả năng sử dụng kênh được cấu hình riêng.",
     "Controls how much the model thinks before answering": "Điều chỉnh mức suy luận trước khi trả lời",
+    "Controls public access to rankings. Administrators can still view rankings when disabled.": "Kiểm soát quyền truy cập công khai vào bảng xếp hạng. Quản trị viên vẫn có thể xem khi tùy chọn này bị tắt.",
     "Controls randomness and creativity": "Điều chỉnh độ ngẫu nhiên và sáng tạo",
     "Controls visibility in the model square. Channel status and existing API access are unchanged.": "Kiểm soát hiển thị trong kho mô hình, không ảnh hưởng trạng thái kênh và quyền gọi API hiện có.",
     "Controls whether user verification (biometrics/PIN) is required during Passkey flows.": "Kiểm soát xem liệu có yêu cầu xác minh người dùng (sinh trắc học/mã PIN) trong các luồng Passkey hay không.",

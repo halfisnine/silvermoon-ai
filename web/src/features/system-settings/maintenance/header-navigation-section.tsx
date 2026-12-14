@@ -200,7 +200,9 @@ export function HeaderNavigationSection({
       requireAuthKey: 'rankingsRequireAuth',
       requireAuthDependsOn: 'rankingsEnabled',
       title: t('Rankings'),
-      description: t('Public rankings page based on live usage data.'),
+      description: t(
+        'Controls public access to rankings. Administrators can still view rankings when disabled.'
+      ),
       requireAuthTitle: t('Require login to view rankings'),
       requireAuthDescription: t(
         'Visitors must authenticate before accessing the rankings page.'

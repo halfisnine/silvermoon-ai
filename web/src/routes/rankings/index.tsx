@@ -21,6 +21,7 @@ import z from 'zod'
 
 import { Rankings } from '@/features/rankings'
 import { getModuleAccessForGuard } from '@/lib/nav-modules'
+import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 const rankingsSearchSchema = z.object({
@@ -37,11 +38,12 @@ export const Route = createFileRoute('/rankings/')({
       context.queryClient,
       'rankings'
     )
-    if (!access.enabled) {
+    const { auth } = useAuthStore.getState()
+    const isAdmin = (auth.user?.role ?? ROLE.GUEST) >= ROLE.ADMIN
+    if (!access.enabled && !isAdmin) {
       throw redirect({ to: '/' })
     }
     if (access.requireAuth) {
-      const { auth } = useAuthStore.getState()
       if (!auth.user) {
         throw redirect({
           to: '/sign-in',

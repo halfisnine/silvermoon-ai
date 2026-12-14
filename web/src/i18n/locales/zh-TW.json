@@ -1668,6 +1668,7 @@
     "Control which models are exposed and which groups may use them.": "控制對外暴露的模型，以及哪些分組可以使用它們。",
     "Controls catalog visibility. Channel availability is configured separately.": "控制目錄中的顯示，渠道可用性需獨立設定。",
     "Controls how much the model thinks before answering": "控制模型回答前的推理深度",
+    "Controls public access to rankings. Administrators can still view rankings when disabled.": "控制排行榜是否對使用者開放。關閉後，管理員仍可查看排行榜。",
     "Controls randomness and creativity": "控制輸出的隨機性和創造性",
     "Controls visibility in the model square. Channel status and existing API access are unchanged.": "控制模型在模型廣場中的顯示，不影響管道啟用狀態與既有呼叫權限。",
     "Controls whether user verification (biometrics/PIN) is required during Passkey flows.": "控制在通行金鑰流程中是否需要用戶驗證（生物識別/PIN）。",
