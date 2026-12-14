@@ -6306,6 +6306,7 @@
     "Selected channel models changed. Reload before saving.": "La sélection de modèles a changé. Rechargez avant d’enregistrer.",
     "selected channel(s). Leave empty to remove tag.": "canal(aux) sélectionné(s). Laisser vide pour supprimer l'étiquette.",
     "Selected conflicts were overwritten successfully.": "Les conflits sélectionnés ont été écrasés avec succès.",
+    "Selected endpoints replace automatic detection in model listings. Empty selection uses channel defaults. This does not restrict API access.": "Les points de terminaison sélectionnés remplacent la détection automatique dans les listes de modèles. Sans sélection, les valeurs du canal sont utilisées. Ce réglage ne restreint pas les appels API.",
     "Selected models": "Modèles sélectionnés",
     "Selected models: {{count}}": "Modèles sélectionnés : {{count}}",
     "Selected names are": "Les noms sélectionnés sont",

@@ -107,7 +107,7 @@ func TestPricingAdvancedCustomUsesConfiguredEndpointTypes(t *testing.T) {
 	}, byModel["gpt-4o"])
 }
 
-func TestPricingModelMetadataEndpointsMergeWithAdvancedCustomInference(t *testing.T) {
+func TestPricingModelMetadataEndpointsOverrideAdvancedCustomInference(t *testing.T) {
 	resetPricingEndpointTestTables(t)
 
 	insertPricingEndpointChannel(t, 103, constant.ChannelTypeAdvancedCustom, pricingEndpointAdvancedCustomConfig(
@@ -131,9 +131,56 @@ func TestPricingModelMetadataEndpointsMergeWithAdvancedCustomInference(t *testin
 	byModel := pricingEndpointTypesByModel(t)
 
 	assert.Equal(t, []constant.EndpointType{
-		constant.EndpointTypeOpenAIResponse,
 		constant.EndpointTypeOpenAI,
 	}, byModel["gemini-2.5-flash"])
+}
+
+func TestPricingModelMetadataEndpointSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		endpoints string
+		want      []constant.EndpointType
+	}{
+		{"path map", `{"gemini":"/v1beta/models/{model}:generateContent","openai":"/custom/chat"}`, []constant.EndpointType{constant.EndpointTypeGemini, constant.EndpointTypeOpenAI}},
+		{"path object", `{"openai":{"path":"/custom/chat","method":"POST"}}`, []constant.EndpointType{constant.EndpointTypeOpenAI}},
+		{"type array preserves priority", `["gemini","openai","gemini"]`, []constant.EndpointType{constant.EndpointTypeGemini, constant.EndpointTypeOpenAI}},
+		{"custom type array", `["custom-protocol"]`, []constant.EndpointType{"custom-protocol"}},
+		{"unset", "", nil},
+		{"empty map", `{}`, nil},
+		{"empty array", `[]`, nil},
+		{"invalid json", `{`, nil},
+		{"invalid map value", `{"openai":false}`, nil},
+		{"invalid array value", `["openai",1]`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetPricingEndpointTestTables(t)
+			insertPricingEndpointChannel(t, 105, constant.ChannelTypeNewAPI, dto.ChannelOtherSettings{})
+			insertPricingEndpointChannel(t, 106, constant.ChannelTypeGemini, dto.ChannelOtherSettings{})
+			const name = "gemini-endpoint-selection"
+			insertPricingEndpointAbility(t, 105, name)
+			insertPricingEndpointAbility(t, 106, name)
+			require.NoError(t, DB.Create(&Model{ModelName: name, Endpoints: tc.endpoints, Status: 1, NameRule: NameRuleExact}).Error)
+
+			byModel := pricingEndpointTypesByModel(t)
+			want := tc.want
+			if want == nil {
+				want = common.GetEndpointTypesByChannelType(constant.ChannelTypeNewAPI, name)
+			}
+			assert.Equal(t, want, byModel[name])
+			assert.Equal(t, want, GetModelSupportEndpointTypes(name))
+			if tc.name == "path map" || tc.name == "path object" {
+				assert.Equal(t, common.EndpointInfo{Path: "/custom/chat", Method: "POST"}, GetSupportedEndpointMap()["openai"])
+			}
+
+			// Clearing a saved selection must restore inference after cache refresh.
+			if tc.want != nil {
+				require.NoError(t, DB.Model(&Model{}).Where("model_name = ?", name).Update("endpoints", "").Error)
+				InvalidatePricingCache()
+				refreshed := pricingEndpointTypesFromPricing(GetPricing())
+				assert.Equal(t, common.GetEndpointTypesByChannelType(constant.ChannelTypeNewAPI, name), refreshed[name])
+			}
+		})
+	}
 }
 
 func TestPricingModelMetadataEndpointsCanProvideEndpointWithoutChannelInference(t *testing.T) {

@@ -39,6 +39,7 @@ import {
 } from '@/features/system-settings/models/model-pricing-sheet'
 import { handleServerError } from '@/lib/handle-server-error'
 import { getLobeIcon } from '@/lib/lobe-icon'
+import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { previewBatchPricing, type BatchSnapshot, type DraftRow } from './api'
@@ -207,11 +208,11 @@ export function BatchDialog(props: {
       description={t('Selected models: {{count}}', {
         count: props.rows.length,
       })}
-      contentClassName={
-        mode === 'uniform' || preview
-          ? 'channel-batch-dialog sm:max-w-4xl'
-          : 'channel-batch-dialog sm:max-w-xl'
-      }
+      contentClassName={cn(
+        'channel-batch-dialog sm:max-w-xl',
+        mode === 'uniform' && 'sm:max-w-4xl',
+        preview && 'sm:max-w-[calc(100vw-2rem)]'
+      )}
       footer={
         <>
           <Button variant='outline' onClick={props.onClose}>
@@ -246,18 +247,20 @@ export function BatchDialog(props: {
             {t('Review selected models before applying. Nothing is saved yet.')}
           </p>
           <StaticDataTable
-            tableClassName='table-fixed [&_td]:whitespace-normal [&_th]:whitespace-normal'
+            tableClassName='min-w-[72rem] table-fixed [&_td]:whitespace-normal [&_th]:whitespace-normal'
             data={preview}
             getRowKey={(row) => row.source_name}
             columns={[
               {
                 id: 'model',
                 header: t('Model'),
+                className: 'w-[14%]',
                 cell: (row) => <span className='break-all'>{row.name}</span>,
               },
               {
                 id: 'vendor',
                 header: t('Vendor'),
+                className: 'w-[8%]',
                 cell: (row) =>
                   props.vendors.find((item) => item.id === row.vendorId)
                     ?.name ?? t('Unassigned'),
@@ -265,6 +268,7 @@ export function BatchDialog(props: {
               {
                 id: 'square',
                 header: t('Square display'),
+                className: 'w-[8%]',
                 cell: (row) => {
                   const before = props.rows.find(
                     (item) => item.source_name === row.source_name
@@ -280,6 +284,7 @@ export function BatchDialog(props: {
               {
                 id: 'endpoints',
                 header: t('Endpoint selection'),
+                className: 'w-[10%]',
                 cell: (row) => (
                   <span className='break-words'>
                     {Object.keys(
@@ -299,6 +304,7 @@ export function BatchDialog(props: {
               {
                 id: 'before',
                 header: t('Before'),
+                className: 'w-[30%]',
                 cell: (row) => (
                   <PricingSummary
                     entry={draftEntry(
@@ -313,6 +319,7 @@ export function BatchDialog(props: {
               {
                 id: 'after',
                 header: t('After'),
+                className: 'w-[30%]',
                 cell: (row) => (
                   <PricingSummary entry={draftEntry(row, props.pricing)} />
                 ),
@@ -383,7 +390,7 @@ export function BatchDialog(props: {
           )}
           <p className='text-muted-foreground text-xs'>
             {t(
-              'Endpoint metadata supplements channel capabilities; it does not disable API access. Empty selection uses channel defaults.'
+              'Selected endpoints replace automatic detection in model listings. Empty selection uses channel defaults. This does not restrict API access.'
             )}
           </p>
           <div className='space-y-2'>
