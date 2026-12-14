@@ -6306,6 +6306,7 @@
     "Selected channel models changed. Reload before saving.": "Mô hình kênh đã chọn đã thay đổi. Hãy tải lại trước khi lưu.",
     "selected channel(s). Leave empty to remove tag.": "Kênh đã chọn. Để trống để xóa thẻ.",
     "Selected conflicts were overwritten successfully.": "Các xung đột được chọn đã được ghi đè thành công.",
+    "Selected endpoints replace automatic detection in model listings. Empty selection uses channel defaults. This does not restrict API access.": "Các điểm cuối đã chọn thay thế kết quả tự động nhận diện trong danh sách mô hình. Nếu không chọn, hệ thống dùng giá trị mặc định của kênh. Thiết lập này không hạn chế truy cập API.",
     "Selected models": "Mô hình đã chọn",
     "Selected models: {{count}}": "Đã chọn {{count}} mô hình",
     "Selected names are": "Tên đã chọn là",

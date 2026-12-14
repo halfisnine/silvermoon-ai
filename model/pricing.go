@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -254,24 +255,25 @@ func updatePricing() {
 		modelSupportEndpointsStr[ability.Model] = endpoints
 	}
 
-	// 再补充模型自定义端点：若配置有效则追加到已有推断，不再裁剪渠道真实能力
+	// 显式配置决定模型目录展示的端点；未配置或无有效选择时沿用渠道推断。
 	for modelName, meta := range metaMap {
-		if strings.TrimSpace(meta.Endpoints) == "" {
+		raw := strings.TrimSpace(meta.Endpoints)
+		if raw == "" || ValidateModelEndpoints(raw) != nil {
 			continue
 		}
-		var raw map[string]any
-		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
-			endpoints := modelSupportEndpointsStr[modelName]
-			for k, v := range raw {
-				switch v.(type) {
-				case string, map[string]any:
-					endpoints = appendPricingEndpoint(endpoints, k)
-				}
-			}
-			if len(endpoints) > 0 {
-				modelSupportEndpointsStr[modelName] = endpoints
-			}
+		names, err := declaredEndpointNames(raw)
+		if err != nil || len(names) == 0 {
+			continue
 		}
+		// Map keys have no priority; arrays retain their explicitly declared order.
+		if strings.HasPrefix(raw, "{") {
+			slices.Sort(names)
+		}
+		endpoints := make([]string, 0, len(names))
+		for _, name := range names {
+			endpoints = appendPricingEndpoint(endpoints, name)
+		}
+		modelSupportEndpointsStr[modelName] = endpoints
 	}
 
 	modelSupportEndpointTypes = make(map[string][]constant.EndpointType)

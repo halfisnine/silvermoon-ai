@@ -6306,6 +6306,7 @@
     "Selected channel models changed. Reload before saving.": "所选渠道模型已变更，请重新加载后保存",
     "selected channel(s). Leave empty to remove tag.": "选定的渠道。留空以移除标签。",
     "Selected conflicts were overwritten successfully.": "选中的冲突已成功覆盖。",
+    "Selected endpoints replace automatic detection in model listings. Empty selection uses channel defaults. This does not restrict API access.": "所选端点用于替代模型列表中的自动识别结果。未选择时按渠道自动识别，此设置不限制 API 调用。",
     "Selected models": "已选模型",
     "Selected models: {{count}}": "已选择 {{count}} 个模型",
     "Selected names are": "选中的名称是",

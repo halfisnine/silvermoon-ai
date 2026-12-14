@@ -6306,6 +6306,7 @@
     "Selected channel models changed. Reload before saving.": "Selected channel models changed. Reload before saving.",
     "selected channel(s). Leave empty to remove tag.": "selected channel(s). Leave empty to remove tag.",
     "Selected conflicts were overwritten successfully.": "Selected conflicts were overwritten successfully.",
+    "Selected endpoints replace automatic detection in model listings. Empty selection uses channel defaults. This does not restrict API access.": "Selected endpoints replace automatic detection in model listings. Empty selection uses channel defaults. This does not restrict API access.",
     "Selected models": "Selected models",
     "Selected models: {{count}}": "Selected models: {{count}}",
     "Selected names are": "Selected names are",

@@ -6306,6 +6306,7 @@
     "Selected channel models changed. Reload before saving.": "選択したチャネルモデルが変更されました。再読み込みしてください。",
     "selected channel(s). Leave empty to remove tag.": "選択されたチャネル。タグを削除するには空のままにしてください。",
     "Selected conflicts were overwritten successfully.": "選択した競合が正常に上書きされました。",
+    "Selected endpoints replace automatic detection in model listings. Empty selection uses channel defaults. This does not restrict API access.": "選択したエンドポイントがモデル一覧の自動判定に優先します。未選択の場合はチャネルの既定値を使用します。この設定は API アクセスを制限しません。",
     "Selected models": "選択したモデル",
     "Selected models: {{count}}": "選択したモデル：{{count}}",
     "Selected names are": "選択した名前は",
