@@ -1668,6 +1668,7 @@
     "Control which models are exposed and which groups may use them.": "Control which models are exposed and which groups may use them.",
     "Controls catalog visibility. Channel availability is configured separately.": "Controls catalog visibility. Channel availability is configured separately.",
     "Controls how much the model thinks before answering": "Controls how much the model thinks before answering",
+    "Controls public access to rankings. Administrators can still view rankings when disabled.": "Controls public access to rankings. Administrators can still view rankings when disabled.",
     "Controls randomness and creativity": "Controls randomness and creativity",
     "Controls visibility in the model square. Channel status and existing API access are unchanged.": "Controls visibility in the model square. Channel status and existing API access are unchanged.",
     "Controls whether user verification (biometrics/PIN) is required during Passkey flows.": "Controls whether user verification (biometrics/PIN) is required during Passkey flows.",

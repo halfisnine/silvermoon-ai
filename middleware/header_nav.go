@@ -110,6 +110,11 @@ func HeaderNavModuleAuth(module string) gin.HandlerFunc {
 				RootAuth()(c)
 				return
 			}
+			// Disabling public rankings must not remove administrators' operational view.
+			if module == "rankings" && c.GetHeader("Authorization") != "" {
+				AdminAuth()(c)
+				return
+			}
 			c.JSON(http.StatusForbidden, gin.H{
 				"success": false,
 				"message": fmt.Sprintf("%s is disabled", module),
