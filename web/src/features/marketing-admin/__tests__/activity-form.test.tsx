@@ -24,6 +24,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -91,6 +92,64 @@ beforeEach(() => {
 afterEach(() => {
   clients.splice(0).forEach((c) => c.clear())
   vi.restoreAllMocks()
+})
+
+test('mobile activity filters collapse while keeping creation available and preserving search', async () => {
+  const matchMedia = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: query === '(max-width: 640px)' || matchMedia(query).matches,
+  }))
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  render(
+    <QueryClientProvider client={client}>
+      <MarketingActivitiesPage />
+    </QueryClientProvider>
+  )
+  const user = userEvent.setup()
+  await screen.findByText('No activities yet')
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search activities' }), {
+    target: { value: 'welcome' },
+  })
+  fireEvent.change(screen.getByRole('combobox', { name: 'Activity type' }), {
+    target: { value: 'checkin' },
+  })
+  fireEvent.change(screen.getByRole('combobox', { name: 'Archive status' }), {
+    target: { value: 'all' },
+  })
+  await waitFor(() =>
+    expect(api.get).toHaveBeenCalledWith('/api/marketing/admin/activities', {
+      params: expect.objectContaining({
+        keyword: 'welcome',
+        kind: 'checkin',
+        archive: 'all',
+      }),
+    })
+  )
+  await user.click(screen.getByRole('button', { name: 'Collapse' }))
+  expect(screen.getByRole('button', { name: 'Expand' })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
+  expect(
+    screen.queryByRole('textbox', { name: 'Search activities' })
+  ).not.toBeInTheDocument()
+  expect(screen.getByText('No activities yet')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Create activity' })).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Expand' }))
+  expect(
+    screen.getByRole('textbox', { name: 'Search activities' })
+  ).toHaveValue('welcome')
+  expect(screen.getByRole('combobox', { name: 'Activity type' })).toHaveValue(
+    'checkin'
+  )
+  expect(screen.getByRole('combobox', { name: 'Archive status' })).toHaveValue(
+    'all'
+  )
 })
 
 describe('activity editing', () => {
@@ -390,6 +449,9 @@ test('activity list keeps search when switching archives and restores an archive
     </QueryClientProvider>
   )
   await screen.findByRole('button', { name: 'Registration welcome' })
+  expect(
+    screen.queryByRole('button', { name: /^(Collapse|Expand)$/ })
+  ).not.toBeInTheDocument()
   fireEvent.change(screen.getByRole('textbox', { name: 'Search activities' }), {
     target: { value: 'welcome' },
   })
