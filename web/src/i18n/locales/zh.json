@@ -8127,5 +8127,7 @@
     "Zhipu GLM": "智谱GLM",
     "Zhipu V4": "智谱 V4",
     "Zoom": "缩放"
-  }
+  },
+  "Invalid request ID": "请求编号无效",
+  "Request diagnostics are unavailable": "请求诊断暂不可用"
 }

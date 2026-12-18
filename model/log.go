@@ -373,6 +373,22 @@ func BuildConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) 
 	other := params.Other
 	content := other.setContent(params.Content)
 	otherStr := other.JSONString()
+	if diagnostic := common.RequestDiagnostic(c); diagnostic != nil {
+		facts := map[string]any{"prompt_tokens": params.PromptTokens, "completion_tokens": params.CompletionTokens, "quota": params.Quota}
+		var source map[string]any
+		if common.UnmarshalJsonStr(otherStr, &source) == nil {
+			for _, k := range []string{"billing_mode", "billing_unit", "billing_source", "matched_tier", "funding", "stream_status"} {
+				if v, ok := source[k]; ok {
+					facts[k] = v
+				}
+			}
+			if admin, ok := source["admin_info"].(map[string]any); ok {
+				facts["local_count_tokens"] = admin["local_count_tokens"]
+				facts["usage_billing_path"] = admin["usage_billing_path"]
+			}
+		}
+		diagnostic.BillingFacts(facts)
+	}
 	// 判断是否需要记录 IP
 	needRecordIp := false
 	if settingMap, err := GetUserSetting(userId, false); err == nil {

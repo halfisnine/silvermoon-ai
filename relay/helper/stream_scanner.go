@@ -131,6 +131,10 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 
 	// 无条件新建 StreamStatus
 	info.StreamStatus = relaycommon.NewStreamStatus()
+	diagnostic := common.RequestDiagnostic(c)
+	if diagnostic != nil {
+		c.Set("request_diagnostic_stream_status", info.StreamStatus)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -296,15 +300,24 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 
 			ticker.Reset(streamingTimeout)
 			data := scanner.Text()
+			if diagnostic != nil && strings.HasPrefix(strings.TrimSpace(data), ":") {
+				diagnostic.Frame([]byte(data), nil, true, false)
+			}
 			logger.LogDebug(c, "stream scanner data: %s", data)
 
 			data, hasDataPrefix := strings.CutPrefix(data, "data:")
 			data = strings.TrimSpace(data)
+			if diagnostic != nil && hasDataPrefix && data == "" {
+				diagnostic.Frame([]byte(scanner.Text()), nil, true, false)
+			}
 			if !hasDataPrefix && data != "[DONE]" {
 				continue
 			}
 			if data == "" {
 				continue
+			}
+			if diagnostic != nil {
+				diagnostic.Frame([]byte(scanner.Text()), []byte(data), false, data == "[DONE]")
 			}
 			if data != "[DONE]" {
 				info.SetFirstResponseTime()
@@ -350,6 +363,11 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
 	}
 
+	if diagnostic != nil {
+		observed := info.StreamStatus.OutcomeSnapshot()
+		diagnostic.Event("stream_stop_observed", string(observed.EndReason))
+		c.Set("request_diagnostic_end_reason", string(observed.EndReason))
+	}
 	cleanup()
 	// All stream goroutines have joined. Done from a successfully delivered
 	// protocol completion can now correct a cancellation that won while its

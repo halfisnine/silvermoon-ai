@@ -50,7 +50,9 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 		}
 	}
 
+	common.RequestDiagnostic(c).Event("token_count_start", "")
 	tokens, err := service.EstimateRequestToken(c, meta, info)
+	common.RequestDiagnostic(c).Event("token_count_done", "")
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeCountTokenFailed)
 	}
