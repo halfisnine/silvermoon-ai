@@ -491,7 +491,31 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			return nil, types.NewError(errors.New(service.MarketingBillingMessage(c, err)), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 		}
 	}
+	req.Header = req.Header.Clone()
+	req.Header.Del("X-Diagnostic-Trace-ID")
+	req.Header.Del("X-Silvermoon-Request-ID")
+	diagnostic := common2.RequestDiagnostic(c)
+	if diagnostic != nil {
+		diagnostic.Event("upstream_dispatch_start", "")
+		req = diagnostic.Trace(req)
+		// Correlation is internal to Prism Gate. External suppliers never receive these identifiers.
+		if common2.IsDiagnosticPeerOrigin(req.URL.Scheme + "://" + req.URL.Host) {
+			req.Header.Set("X-Diagnostic-Trace-ID", common2.DiagnosticID(c.GetHeader("X-Diagnostic-Trace-ID")))
+			if req.Header.Get("X-Diagnostic-Trace-ID") == "" {
+				req.Header.Set("X-Diagnostic-Trace-ID", c.GetString(common2.RequestIdKey))
+			}
+			req.Header.Set("X-Silvermoon-Request-ID", c.GetString(common2.RequestIdKey))
+		}
+	}
 	resp, err := relayClient.Do(req)
+	if diagnostic != nil {
+		if err != nil {
+			diagnostic.Event("upstream_dispatch_failed", err.Error())
+		} else if resp != nil {
+			diagnostic.Headers(resp.Header)
+			resp.Body = diagnostic.Body(resp.Body)
+		}
+	}
 	if err != nil {
 		logger.LogError(c, common2.LogText("do request failed: %s", err.Error()))
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))

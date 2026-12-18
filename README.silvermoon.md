@@ -74,3 +74,15 @@ python3 .silvermoon/smoke-image.py silvermoon-ai:dev "$CUSTOM_VERSION"
 此示例适用于干净提交；正式镜像以 CI 的已提交源码为准。Debian 基础镜像摘要已固定，
 apt 安装的运行时软件包仍受仓库更新影响，因此不宣称整个构建逐字节可复现。
 源代码、容器构建文件和许可证应随每次发布保留，遵守上游许可证要求。
+
+## 请求中断持久诊断
+
+入口、正文读取、模型解析、渠道选择、Token计算、网络响应及流结束新增独立诊断记录；结算仅快照原有用量/资金来源/流状态，不改变扣费规则。异常原始客户正文在允许范围内以gzip二进制存入主SQL库独立表，单份原文上限8MiB；普通成功请求只存摘要。支持SQLite/MySQL/PostgreSQL，独立于可选ClickHouse消费日志。
+
+目标保留7天。`REQUEST_DIAGNOSTIC_SUMMARY_BYTES`默认128MiB、`REQUEST_DIAGNOSTIC_BODY_BYTES`默认512MiB，是逻辑内容预算，不含索引、WAL或备份，不保证任何流量下都能留满7天。队列、压缩与正文配额有界；保存失败不改变转发或结算。gzip不加密，原文需要按敏感客户数据保护磁盘与备份。旧故障中已截断的正文无法恢复。
+
+管理员只读`GET /api/log/diagnostics/:request_id`查询摘要；增加`?body=1`下载原始正文，响应no-store，沿用AdminAuth和PAT的log:read权限，普通用户不可查询。该接口不新增前台客户入口。现有响应请求ID仍为X-Oneapi-Request-Id。
+
+内部Prism Gate关联仅对精确origin注入X-Diagnostic-Trace-ID及X-Silvermoon-Request-ID；默认允许`http://prism-gate:8080`，其他内部地址用`REQUEST_DIAGNOSTIC_PEER_ORIGINS`配置逗号分隔的完整origin。外部供应商不带这两个内部头。网关摘要返回的X-PrismGate-Request-ID作为链路关联记录，不作为鉴权值。
+
+配套跨层只读CLI、Nginx合并配置示例和完整设计位于Prism Gate仓库的`scripts/request_diagnostics.py`、`.dev/diagnostics/`、`docs/workstreams/request-diagnostics.md`。模板须合并到已有入口并保留TLS、认证、路由及超时；没有自动部署生产。诊断记录的是连接取消、读写失败及协议结束等本层事实，不直接推断客户断开动机或供应商内部根因。

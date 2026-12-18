@@ -8127,5 +8127,7 @@
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom"
-  }
+  },
+  "Invalid request ID": "Identifiant de requête invalide",
+  "Request diagnostics are unavailable": "Les diagnostics des requêtes sont indisponibles"
 }

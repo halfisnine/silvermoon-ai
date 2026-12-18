@@ -65,6 +65,9 @@ test('the management menu page separates all gifts from manual batches and sends
   const get = setup()
   const user = userEvent.setup()
   expect(await screen.findByText('No gift credits found')).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: /^(Collapse|Expand)$/ })
+  ).not.toBeInTheDocument()
   expect(screen.getByRole('tab', { name: 'All gift credits' })).toHaveAttribute(
     'aria-selected',
     'true'
@@ -109,3 +112,65 @@ test('a failed gift query offers a retry instead of pretending the data is empty
   )
   expect(screen.queryByText('No gift credits found')).not.toBeInTheDocument()
 })
+
+test.each([false, true])(
+  'mobile gift filters collapse and retain their values for manual batches=%s',
+  async (batches) => {
+    const matchMedia = window.matchMedia
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      ...matchMedia(query),
+      matches: query === '(max-width: 640px)' || matchMedia(query).matches,
+    }))
+    const get = setup()
+    const user = userEvent.setup()
+    await screen.findByText('No gift credits found')
+    if (batches) {
+      await user.click(
+        screen.getByRole('tab', { name: 'Manual issuance records' })
+      )
+      await screen.findByText('No issuance records found')
+    }
+    fireEvent.change(screen.getByRole('textbox', { name: 'User' }), {
+      target: { value: 'alice' },
+    })
+    if (!batches) {
+      fireEvent.change(screen.getByLabelText('Status'), {
+        target: { value: 'expired' },
+      })
+    }
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith(
+        `/api/marketing/admin/${batches ? 'gift-batches' : 'gifts'}`,
+        expect.objectContaining({
+          params: expect.objectContaining({ keyword: 'alice' }),
+        })
+      )
+    )
+    const collapse = screen.getByRole('button', { name: 'Collapse' })
+    expect(collapse).toHaveAttribute('aria-expanded', 'true')
+    collapse.focus()
+    await user.keyboard('{Enter}')
+
+    expect(screen.getByRole('button', { name: 'Expand' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
+    expect(
+      screen.queryByRole('textbox', { name: 'User' })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('From')).not.toBeInTheDocument()
+    expect(
+      screen.getByText(
+        batches ? 'No issuance records found' : 'No gift credits found'
+      )
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Issue gift credits' })
+    ).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Expand' }))
+    expect(screen.getByRole('textbox', { name: 'User' })).toHaveValue('alice')
+    expect(screen.getByLabelText('From')).toBeVisible()
+    if (!batches) expect(screen.getByLabelText('Status')).toHaveValue('expired')
+  }
+)

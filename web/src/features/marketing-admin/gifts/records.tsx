@@ -248,6 +248,7 @@ export function GiftRecords(props: {
   const { table } = useDataTable({
     data: validRange ? (query.data?.items ?? []) : [],
     columns,
+    columnFilters: [],
     pagination,
     onPaginationChange: setPagination,
     manualPagination: true,
@@ -267,136 +268,142 @@ export function GiftRecords(props: {
           ? t('No issuance records found')
           : t('No gift credits found')
       }
-      toolbar={
-        <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
-          <Field>
-            <FieldLabel htmlFor='gift-record-search'>{t('User')}</FieldLabel>
-            <Input
-              id='gift-record-search'
-              placeholder={t('Search by username, display name or user ID')}
-              value={search}
-              maxLength={160}
-              onChange={(e) => {
-                setSearch(e.target.value)
-                resetPage()
-              }}
-            />
-          </Field>
-          {!props.batches && (
-            <>
-              <Field>
-                <FieldLabel htmlFor='gift-source'>{t('Source')}</FieldLabel>
-                <NativeSelect
-                  id='gift-source'
-                  value={kind}
-                  onChange={(e) => {
-                    setKind(e.target.value)
-                    resetPage()
-                  }}
-                >
-                  <NativeSelectOption value=''>{t('All')}</NativeSelectOption>
-                  <NativeSelectOption value='registration'>
-                    {t('Registration rewards')}
-                  </NativeSelectOption>
-                  <NativeSelectOption value='checkin'>
-                    {t('Check-in rewards')}
-                  </NativeSelectOption>
-                  <NativeSelectOption value='recharge'>
-                    {t('Recharge rewards')}
-                  </NativeSelectOption>
-                  <NativeSelectOption value='invitation'>
-                    {t('Invitation rewards')}
-                  </NativeSelectOption>
-                  <NativeSelectOption value='lottery'>
-                    {t('Lottery rewards')}
-                  </NativeSelectOption>
-                  <NativeSelectOption value='admin_gift'>
-                    {t('Administrator gift')}
-                  </NativeSelectOption>
-                </NativeSelect>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor='gift-state'>{t('Status')}</FieldLabel>
-                <NativeSelect
-                  id='gift-state'
-                  value={state}
-                  onChange={(e) => {
-                    setState(e.target.value)
-                    resetPage()
-                  }}
-                >
-                  <NativeSelectOption value=''>{t('All')}</NativeSelectOption>
-                  <NativeSelectOption value='active'>
-                    {t('Available')}
-                  </NativeSelectOption>
-                  <NativeSelectOption value='used'>
-                    {t('Used up')}
-                  </NativeSelectOption>
-                  <NativeSelectOption value='expired'>
-                    {t('Expired')}
-                  </NativeSelectOption>
-                  <NativeSelectOption value='cleared'>
-                    {t('Cleared after refund')}
-                  </NativeSelectOption>
-                </NativeSelect>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor='gift-validity'>{t('Validity')}</FieldLabel>
-                <NativeSelect
-                  id='gift-validity'
-                  value={validity}
-                  onChange={(e) => {
-                    setValidity(e.target.value)
-                    resetPage()
-                  }}
-                >
-                  <NativeSelectOption value=''>{t('All')}</NativeSelectOption>
-                  <NativeSelectOption value='permanent'>
-                    {t('Never expires')}
-                  </NativeSelectOption>
-                  <NativeSelectOption value='limited'>
-                    {t('Timed gift')}
-                  </NativeSelectOption>
-                </NativeSelect>
-              </Field>
-            </>
-          )}
-          <Field>
-            <FieldLabel htmlFor='gift-from'>{t('From')}</FieldLabel>
-            <DateTimePicker
-              compact
-              id='gift-from'
-              timeZone='Asia/Shanghai'
-              value={startsAt}
-              onChange={(d) => {
-                setStartsAt(d)
-                resetPage()
-              }}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor='gift-until'>
-              {t('Until (exclusive)')}
-            </FieldLabel>
-            <DateTimePicker
-              compact
-              id='gift-until'
-              timeZone='Asia/Shanghai'
-              value={endsAt}
-              onChange={(d) => {
-                setEndsAt(d)
-                resetPage()
-              }}
-              aria-invalid={!validRange}
-            />
-            {!validRange && (
-              <p role='alert' className='text-destructive text-sm'>
-                {t('End date must be after start date')}
-              </p>
+      toolbarProps={{
+        collapsibleOnMobile: true,
+        hideViewOptions: true,
+        customSearch: (
+          <div className='grid w-full min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4'>
+            <Field>
+              <FieldLabel htmlFor='gift-record-search'>{t('User')}</FieldLabel>
+              <Input
+                id='gift-record-search'
+                placeholder={t('Search by username, display name or user ID')}
+                value={search}
+                maxLength={160}
+                onChange={(e) => {
+                  setSearch(e.target.value)
+                  resetPage()
+                }}
+              />
+            </Field>
+            {!props.batches && (
+              <>
+                <Field>
+                  <FieldLabel htmlFor='gift-source'>{t('Source')}</FieldLabel>
+                  <NativeSelect
+                    id='gift-source'
+                    value={kind}
+                    onChange={(e) => {
+                      setKind(e.target.value)
+                      resetPage()
+                    }}
+                  >
+                    <NativeSelectOption value=''>{t('All')}</NativeSelectOption>
+                    <NativeSelectOption value='registration'>
+                      {t('Registration rewards')}
+                    </NativeSelectOption>
+                    <NativeSelectOption value='checkin'>
+                      {t('Check-in rewards')}
+                    </NativeSelectOption>
+                    <NativeSelectOption value='recharge'>
+                      {t('Recharge rewards')}
+                    </NativeSelectOption>
+                    <NativeSelectOption value='invitation'>
+                      {t('Invitation rewards')}
+                    </NativeSelectOption>
+                    <NativeSelectOption value='lottery'>
+                      {t('Lottery rewards')}
+                    </NativeSelectOption>
+                    <NativeSelectOption value='admin_gift'>
+                      {t('Administrator gift')}
+                    </NativeSelectOption>
+                  </NativeSelect>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor='gift-state'>{t('Status')}</FieldLabel>
+                  <NativeSelect
+                    id='gift-state'
+                    value={state}
+                    onChange={(e) => {
+                      setState(e.target.value)
+                      resetPage()
+                    }}
+                  >
+                    <NativeSelectOption value=''>{t('All')}</NativeSelectOption>
+                    <NativeSelectOption value='active'>
+                      {t('Available')}
+                    </NativeSelectOption>
+                    <NativeSelectOption value='used'>
+                      {t('Used up')}
+                    </NativeSelectOption>
+                    <NativeSelectOption value='expired'>
+                      {t('Expired')}
+                    </NativeSelectOption>
+                    <NativeSelectOption value='cleared'>
+                      {t('Cleared after refund')}
+                    </NativeSelectOption>
+                  </NativeSelect>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor='gift-validity'>
+                    {t('Validity')}
+                  </FieldLabel>
+                  <NativeSelect
+                    id='gift-validity'
+                    value={validity}
+                    onChange={(e) => {
+                      setValidity(e.target.value)
+                      resetPage()
+                    }}
+                  >
+                    <NativeSelectOption value=''>{t('All')}</NativeSelectOption>
+                    <NativeSelectOption value='permanent'>
+                      {t('Never expires')}
+                    </NativeSelectOption>
+                    <NativeSelectOption value='limited'>
+                      {t('Timed gift')}
+                    </NativeSelectOption>
+                  </NativeSelect>
+                </Field>
+              </>
             )}
-          </Field>
-        </div>
-      }
+            <Field>
+              <FieldLabel htmlFor='gift-from'>{t('From')}</FieldLabel>
+              <DateTimePicker
+                compact
+                id='gift-from'
+                timeZone='Asia/Shanghai'
+                value={startsAt}
+                onChange={(d) => {
+                  setStartsAt(d)
+                  resetPage()
+                }}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor='gift-until'>
+                {t('Until (exclusive)')}
+              </FieldLabel>
+              <DateTimePicker
+                compact
+                id='gift-until'
+                timeZone='Asia/Shanghai'
+                value={endsAt}
+                onChange={(d) => {
+                  setEndsAt(d)
+                  resetPage()
+                }}
+                aria-invalid={!validRange}
+              />
+              {!validRange && (
+                <p role='alert' className='text-destructive text-sm'>
+                  {t('End date must be after start date')}
+                </p>
+              )}
+            </Field>
+          </div>
+        ),
+      }}
     />
   )
 }

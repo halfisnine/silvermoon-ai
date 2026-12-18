@@ -8127,5 +8127,7 @@
     "Zhipu GLM": "智譜GLM",
     "Zhipu V4": "智譜 V4",
     "Zoom": "縮放"
-  }
+  },
+  "Invalid request ID": "請求編號無效",
+  "Request diagnostics are unavailable": "請求診斷暫時無法使用"
 }

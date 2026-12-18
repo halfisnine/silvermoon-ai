@@ -121,7 +121,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 	}()
 
+	common.RequestDiagnostic(c).Event("parse_start", "")
 	request, err := helper.GetAndValidateRequest(c, relayFormat)
+	common.RequestDiagnostic(c).Event("parse_done", "")
 	if err != nil {
 		// Map "request body too large" to 413 so clients can handle it correctly
 		if common.IsRequestBodyTooLargeError(err) || errors.Is(err, common.ErrRequestBodyTooLarge) {

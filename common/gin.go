@@ -77,7 +77,15 @@ func GetRequestBody(c *gin.Context) (io.Seeker, error) {
 	contentLength := c.Request.ContentLength
 
 	// 使用新的存储系统
+	diagnostic := RequestDiagnostic(c)
+	diagnostic.Event("request_body_read_start", "")
 	storage, err := CreateBodyStorageFromReader(c.Request.Body, contentLength, maxBytes)
+	diagnostic.Event("request_body_read_done", "")
+	if err == nil && diagnostic != nil && storage.Size() <= DiagnosticBodyLimit {
+		if raw, e := storage.Bytes(); e == nil {
+			diagnostic.Inspect(raw)
+		}
+	}
 	_ = c.Request.Body.Close()
 
 	if err != nil {

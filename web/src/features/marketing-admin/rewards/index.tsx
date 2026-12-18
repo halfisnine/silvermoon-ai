@@ -121,6 +121,7 @@ export function MarketingRewardsPage() {
   const { table } = useDataTable({
     data: validRange ? (query.data?.items ?? []) : [],
     columns,
+    columnFilters: [],
     pagination,
     onPaginationChange: setPagination,
     manualPagination: true,
@@ -143,98 +144,102 @@ export function MarketingRewardsPage() {
               isLoading={validRange && query.isPending}
               isFetching={query.isFetching}
               emptyTitle={t('No reward records found')}
-              toolbar={
-                <div className='flex flex-col gap-3'>
-                  <FieldGroup className='grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-4'>
-                    <Field className='min-w-0'>
-                      <FieldLabel htmlFor='rewards-source'>
-                        {t('Reward source')}
-                      </FieldLabel>
-                      <NativeSelect
-                        id='rewards-source'
-                        aria-label={t('Reward source')}
-                        value={kind}
-                        onChange={(e) => {
-                          setKind(e.target.value)
-                          setActivityID(0)
-                          resetPage()
-                        }}
-                      >
-                        <NativeSelectOption value='activity'>
-                          {t('Activity rewards')}
-                        </NativeSelectOption>
-                        <NativeSelectOption value='lottery'>
-                          {t('Lottery results')}
-                        </NativeSelectOption>
-                      </NativeSelect>
-                    </Field>
-                    <Field className='min-w-0'>
-                      <FieldLabel htmlFor='rewards-username'>
-                        {t('Username')}
-                      </FieldLabel>
-                      <Input
-                        id='rewards-username'
-                        aria-label={t('Username')}
-                        placeholder={t('Username')}
-                        value={username}
-                        onChange={(e) => {
-                          setUsername(e.target.value)
-                          resetPage()
-                        }}
-                      />
-                    </Field>
-                    {kind === 'activity' && (
-                      <ActivityFilter
-                        value={activityID}
-                        onChange={(id) => {
-                          setActivityID(id)
-                          resetPage()
-                        }}
-                      />
-                    )}
-                  </FieldGroup>
-                  <FieldGroup className='grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-4'>
-                    <Field className='min-w-0'>
-                      <FieldLabel htmlFor='rewards-start'>
-                        {t('From')}
-                      </FieldLabel>
-                      <DateTimePicker
-                        compact
-                        id='rewards-start'
-                        timeZone='Asia/Shanghai'
-                        className='min-w-0'
-                        value={startsAt}
-                        onChange={(d) => {
-                          setStartsAt(d)
-                          resetPage()
-                        }}
-                      />
-                    </Field>
-                    <Field className='min-w-0'>
-                      <FieldLabel htmlFor='rewards-end'>
-                        {t('Until (exclusive)')}
-                      </FieldLabel>
-                      <DateTimePicker
-                        compact
-                        id='rewards-end'
-                        timeZone='Asia/Shanghai'
-                        className='min-w-0'
-                        value={endsAt}
-                        onChange={(d) => {
-                          setEndsAt(d)
-                          resetPage()
-                        }}
-                        aria-invalid={!validRange}
-                      />
-                      {!validRange && (
-                        <p role='alert' className='text-destructive text-sm'>
-                          {t('End date must be after start date')}
-                        </p>
+              toolbarProps={{
+                collapsibleOnMobile: true,
+                hideViewOptions: true,
+                customSearch: (
+                  <div className='flex w-full min-w-0 flex-col gap-3'>
+                    <FieldGroup className='grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-4'>
+                      <Field className='min-w-0'>
+                        <FieldLabel htmlFor='rewards-source'>
+                          {t('Reward source')}
+                        </FieldLabel>
+                        <NativeSelect
+                          id='rewards-source'
+                          aria-label={t('Reward source')}
+                          value={kind}
+                          onChange={(e) => {
+                            setKind(e.target.value)
+                            setActivityID(0)
+                            resetPage()
+                          }}
+                        >
+                          <NativeSelectOption value='activity'>
+                            {t('Activity rewards')}
+                          </NativeSelectOption>
+                          <NativeSelectOption value='lottery'>
+                            {t('Lottery results')}
+                          </NativeSelectOption>
+                        </NativeSelect>
+                      </Field>
+                      <Field className='min-w-0'>
+                        <FieldLabel htmlFor='rewards-username'>
+                          {t('Username')}
+                        </FieldLabel>
+                        <Input
+                          id='rewards-username'
+                          aria-label={t('Username')}
+                          placeholder={t('Username')}
+                          value={username}
+                          onChange={(e) => {
+                            setUsername(e.target.value)
+                            resetPage()
+                          }}
+                        />
+                      </Field>
+                      {kind === 'activity' && (
+                        <ActivityFilter
+                          value={activityID}
+                          onChange={(id) => {
+                            setActivityID(id)
+                            resetPage()
+                          }}
+                        />
                       )}
-                    </Field>
-                  </FieldGroup>
-                </div>
-              }
+                    </FieldGroup>
+                    <FieldGroup className='grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-4'>
+                      <Field className='min-w-0'>
+                        <FieldLabel htmlFor='rewards-start'>
+                          {t('From')}
+                        </FieldLabel>
+                        <DateTimePicker
+                          compact
+                          id='rewards-start'
+                          timeZone='Asia/Shanghai'
+                          className='min-w-0'
+                          value={startsAt}
+                          onChange={(d) => {
+                            setStartsAt(d)
+                            resetPage()
+                          }}
+                        />
+                      </Field>
+                      <Field className='min-w-0'>
+                        <FieldLabel htmlFor='rewards-end'>
+                          {t('Until (exclusive)')}
+                        </FieldLabel>
+                        <DateTimePicker
+                          compact
+                          id='rewards-end'
+                          timeZone='Asia/Shanghai'
+                          className='min-w-0'
+                          value={endsAt}
+                          onChange={(d) => {
+                            setEndsAt(d)
+                            resetPage()
+                          }}
+                          aria-invalid={!validRange}
+                        />
+                        {!validRange && (
+                          <p role='alert' className='text-destructive text-sm'>
+                            {t('End date must be after start date')}
+                          </p>
+                        )}
+                      </Field>
+                    </FieldGroup>
+                  </div>
+                ),
+              }}
             />
           )}
         </SectionPageLayout.Content>

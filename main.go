@@ -76,6 +76,13 @@ func main() {
 	kitutil.Debug.Store(common.DebugEnabled)
 
 	defer func() {
+		if model.DiagnosticSink != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			if err := model.DiagnosticSink.Close(ctx); err != nil {
+				common.SysError(common.LogText("request diagnostic flush incomplete"))
+			}
+			cancel()
+		}
 		err := model.CloseDB()
 		if err != nil {
 			common.FatalLog(common.LogText("failed to close database: %s", err.Error()))
@@ -336,6 +343,12 @@ func InitResources() error {
 	err = model.InitLogDB()
 	if err != nil {
 		return err
+	}
+
+	if diagnosticStore, diagnosticErr := model.NewRequestDiagnosticStore(model.DB, int64(common.GetEnvOrDefault("REQUEST_DIAGNOSTIC_SUMMARY_BYTES", 128<<20)), int64(common.GetEnvOrDefault("REQUEST_DIAGNOSTIC_BODY_BYTES", 512<<20))); diagnosticErr == nil {
+		model.DiagnosticSink = model.NewRequestDiagnosticSink(diagnosticStore)
+	} else {
+		common.SysError(common.LogText("request diagnostic storage initialization failed"))
 	}
 
 	// Initialize Redis

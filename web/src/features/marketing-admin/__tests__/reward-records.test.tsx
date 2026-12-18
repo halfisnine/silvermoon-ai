@@ -62,6 +62,51 @@ const record = {
   },
 }
 
+test('mobile reward filters collapse without clearing the selected source or username', async () => {
+  const matchMedia = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: query === '(max-width: 640px)' || matchMedia(query).matches,
+  }))
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: { items: [], total: 0, page: 1, page_size: 20 },
+    },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <MarketingRewardsPage />
+    </QueryClientProvider>
+  )
+  const user = userEvent.setup()
+  await screen.findByText('No reward records found')
+  fireEvent.change(screen.getByLabelText('Username'), {
+    target: { value: 'alice' },
+  })
+  fireEvent.change(screen.getByLabelText('Reward source'), {
+    target: { value: 'lottery' },
+  })
+  await waitFor(() =>
+    expect(get).toHaveBeenCalledWith('/api/marketing/admin/rewards', {
+      params: expect.objectContaining({ username: 'alice', kind: 'lottery' }),
+    })
+  )
+  await user.click(screen.getByRole('button', { name: 'Collapse' }))
+  expect(screen.getByRole('button', { name: 'Expand' })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
+  expect(screen.queryByLabelText('Username')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('Until (exclusive)')).not.toBeInTheDocument()
+  expect(screen.getByText('No reward records found')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Expand' }))
+  expect(screen.getByLabelText('Username')).toHaveValue('alice')
+  expect(screen.getByLabelText('Reward source')).toHaveValue('lottery')
+  expect(screen.getByLabelText('Until (exclusive)')).toBeVisible()
+})
+
 test('reward details display real paid-code provenance and tiny gifts without exposing internal identifiers', async () => {
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
     data: {
@@ -194,6 +239,9 @@ test('reward filters have visible labels and a single searchable activity select
     </QueryClientProvider>
   )
   await screen.findByText('No reward records found')
+  expect(
+    screen.queryByRole('button', { name: /^(Collapse|Expand)$/ })
+  ).not.toBeInTheDocument()
   for (const label of [
     'Reward source',
     'Username',

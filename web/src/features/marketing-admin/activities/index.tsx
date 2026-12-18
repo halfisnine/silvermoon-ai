@@ -197,6 +197,7 @@ export function MarketingActivitiesPage() {
   const { table } = useDataTable({
     data: query.data?.items ?? [],
     columns,
+    columnFilters: [],
     manualPagination: true,
     manualSorting: true,
     enableRowSelection: false,
@@ -224,49 +225,56 @@ export function MarketingActivitiesPage() {
               columns={columns}
               isLoading={query.isPending}
               isFetching={query.isFetching}
-              toolbar={
-                <div className='flex flex-wrap gap-2'>
-                  <ArchiveFilter
-                    value={archive}
-                    onChange={(value) => {
-                      setArchive(value)
-                      setPagination((previous) => ({
-                        ...previous,
-                        pageIndex: 0,
-                      }))
-                    }}
-                  />
-                  <Input
-                    aria-label={t('Search activities')}
-                    placeholder={t('Search activities')}
-                    value={keyword}
-                    onChange={(e) => {
-                      setKeyword(e.target.value)
-                      setPagination({ ...pagination, pageIndex: 0 })
-                    }}
-                    className='max-w-sm'
-                  />
-                  <NativeSelect
-                    aria-label={t('Activity type')}
-                    value={kind}
-                    onChange={(e) => {
-                      setKind(e.target.value)
-                      setPagination({ ...pagination, pageIndex: 0 })
-                    }}
-                  >
-                    <NativeSelectOption value=''>
-                      {t('All types')}
-                    </NativeSelectOption>
-                    {['registration', 'checkin', 'recharge', 'invitation'].map(
-                      (k) => (
+              toolbarProps={{
+                collapsibleOnMobile: true,
+                hideViewOptions: true,
+                customSearch: (
+                  <div className='flex flex-wrap gap-2'>
+                    <ArchiveFilter
+                      value={archive}
+                      onChange={(value) => {
+                        setArchive(value)
+                        setPagination((previous) => ({
+                          ...previous,
+                          pageIndex: 0,
+                        }))
+                      }}
+                    />
+                    <Input
+                      aria-label={t('Search activities')}
+                      placeholder={t('Search activities')}
+                      value={keyword}
+                      onChange={(e) => {
+                        setKeyword(e.target.value)
+                        setPagination({ ...pagination, pageIndex: 0 })
+                      }}
+                      className='max-w-sm'
+                    />
+                    <NativeSelect
+                      aria-label={t('Activity type')}
+                      value={kind}
+                      onChange={(e) => {
+                        setKind(e.target.value)
+                        setPagination({ ...pagination, pageIndex: 0 })
+                      }}
+                    >
+                      <NativeSelectOption value=''>
+                        {t('All types')}
+                      </NativeSelectOption>
+                      {[
+                        'registration',
+                        'checkin',
+                        'recharge',
+                        'invitation',
+                      ].map((k) => (
                         <NativeSelectOption key={k} value={k}>
                           {activityKindLabel(k, t)}
                         </NativeSelectOption>
-                      )
-                    )}
-                  </NativeSelect>
-                </div>
-              }
+                      ))}
+                    </NativeSelect>
+                  </div>
+                ),
+              }}
               emptyTitle={t('No activities yet')}
             />
           )}

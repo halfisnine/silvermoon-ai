@@ -8127,5 +8127,7 @@
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
     "Zoom": "ズーム"
-  }
+  },
+  "Invalid request ID": "リクエストIDが無効です",
+  "Request diagnostics are unavailable": "リクエスト診断は利用できません"
 }
