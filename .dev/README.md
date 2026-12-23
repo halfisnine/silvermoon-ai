@@ -54,6 +54,10 @@ candidate-完整提交 标签，供合并前验证。主分支手动发布保留
 先读项目 AGENTS.md 和所修改子目录规范，再读本说明和现有发布工作流。
 reference/ 保存 2026-11-16 接手时的非敏感背景快照；后续设计变更应明确记录和同步，不能把计划当现状。
 
+2026-12-23 已确认的管理员功能需求：[邮箱管理](admin-email-management.md)（代注册选填邮箱、root 修改他人邮箱）与
+[余额调整](admin-balance-adjustment.md)（添加、减少、覆盖及独立账务记录）。按文档中的范围与验收推进，先邮箱后余额；
+当前文档落地不代表业务功能已实现、验证或部署。
+
 Bun 固定 1.4.4；`.dev/run bun --version`、`.dev/run bun install --frozen-lockfile`、
 `.dev/run bun run typecheck` 在 web/ 内运行，node_modules 单独挂载到本项目缓存。
 New API 主程序依赖 web/dist，先构建前端再编译根模块；发布沿用 `.silvermoon/Dockerfile`。
