@@ -1,7 +1,7 @@
 # 管理员余额调整：需求、账务边界与验收
 
 - 确认日期：2026-12-23（北京时间）。
-- 状态：用户已确认需求；当前仅形成开发文档，业务代码尚未实现、验证或部署。
+- 状态：余额功能已在本地实现，并完成下列数据库、前端、构建和真实浏览器验证；尚未推送、发布或部署。
 - 源码基线：custom/main，b9d8b386bb44a15b9909fae14d1cc9d367147c34。
 - 关联事项：[管理员邮箱管理](admin-email-management.md)。两项分别实现、验证和提交。
 
@@ -147,4 +147,33 @@
 
 按[邮箱文档](admin-email-management.md)先完成邮箱项，再推进余额项。两项可在同一授权工作分支分开提交；另建或切换工作分支时，仍须满足项目关于前一工作已合入远程主分支的约定。
 
-当前完成：需求文档。B1～B4 均待执行。本文不代表已经调整账号余额、通过测试、推送代码、发布镜像或部署生产。
+B1～B4 已完成本节列出的实现与验证。本轮不新增 schema、索引或迁移。
+
+### 2026-12-23 实现契约
+
+- 继续通过 POST /api/user/manage，action=add_quota 提交；新录入要求 operation_id、mode、十进制字符串 amount、currency、reason、expected_snapshot 和 conversion_key。操作者由已认证请求上下文确定，不接受客户端自选 actor。
+- GET /api/user/:id/balance_adjustment 返回钱包当前金额及服务端计算的调整预览。覆盖提交核对余额及 account revision；货币换算依据变化时拒绝旧预览，要求刷新。普通加减使用事务内实际余额。
+- 复用 MarketingMaintenanceOperation 的持久化结构，使用独立 admin_balance_adjustment 名称空间和 kind。新函数直接检查 Web 管理员权限；没有调用受控 CLI 的 BeginMarketingMaintenanceOperation，也没有编造 OS 身份或维护授权。
+- 原始请求指纹与冻结的金额换算分别保存；同标识重试先取原结果，即使货币设置已变化，也不重新计算旧操作。相同标识却更改内容时拒绝。重试仍检查当前操作者状态及目标角色。
+- 钱包、revision、权威操作结果及 admin_balance_adjustment 分类账在同一事务。余额相同的覆盖只记录无资金变化的操作结果，不创建零额资金流水或增加 revision。
+- 保留 OpeningQuota、OpeningAdjustmentQuota、OriginState、PaymentHistory、PaidReserved、赠金及原请求证据；不创建 payment、gift、活动事实或充值日志，不修改消费统计、会话、认证版本或 SK 数据。
+- 数据库状态不确定时返回 ADMIN_BALANCE_UNKNOWN；明确未执行的业务拒绝返回 ADMIN_BALANCE_REJECTED。已提交但缓存刷新失败返回 success=true、cache_refresh_pending=true。
+- 前端复用原 UserQuotaDialog、共享 Dialog / Form / Input / Textarea / ErrorState。未确认结果的完整业务请求保存在当前浏览器页签的 sessionStorage（按操作者及目标分开，不保存凭据）；重开或刷新后仅重试原请求。缓存待刷新时保留原请求，并显示已保存状态，避免重新生成操作标识重复增减。
+- 余额操作不向 PAT 新增权限；新管理路径只接受当前仪表盘会话。旧 value 裸改请求及原 AdjustUserQuota 的来源保护仍保持拒绝。
+- 用户及 SK 缓存失效复用现有入口；令牌缓存查询改用 GORM 列名引用，避免依赖预拼接的 key 列引用；该路径的失败与恢复也在三库矩阵中验证。
+
+### 已执行验证
+
+1. 后端：`DEV_IMAGE_SOURCE=official .dev/run go test -c ./controller -o /artifacts/admin-controller.test`；对编译产物执行 `-test.run '^Test(RecordedAdminBalance|ManageUserQuota|PaidWalletRejectsUnrecordedBalanceEdits|Admin(CreateUserEmail|UserEmail)|SecurityAccountEmail)' -test.count=1 -test.v`。SQLite 3.50.4、MySQL Community 8.4.13、PostgreSQL 17.11 各 27 项顶层测试通过，含子用例；余额场景启用 TEST_MANAGE_USER_SEPARATE_LOG_DB=1。MySQL 为本次临时实例，PostgreSQL 为共享服务独立测试库；使用数据库容器命名空间的回环连接，凭据不写入文档。日志在 build/dev/admin-final-{sqlite,mysql,postgres}.log。
+2. 新增后端回归集中在既有 user_manage_test.go：负余额到零、添加／减少、重试与异参复用、配置变化、权限撤销、陈旧覆盖、账本失败整体回滚、并发与同标识提交、缓存故障及恢复、同值覆盖、非法／极小／过精度金额、钱包两端及精确差额。实际资金流程覆盖未知费用的在途占用、迟到结算再次欠费，以及原消费下调后按原来源返还；没有通过清除请求状态使断言通过。
+3. `DEV_IMAGE_SOURCE=official .dev/run go test ./model -run '^(TestMarketingMoneyConversion|TestLegacyWalletWritersCannotBypassMarketingSourceLedger|TestTokenCacheInitPreservesLiveQuotaAndFenceBlocksStaleSnapshot)$' -count=1`：通过，保留原金额转换、裸写保护与缓存围栏相关回归。
+4. 前端余额测试：`DEV_IMAGE_SOURCE=official .dev/run bun run test src/features/users/components/__tests__/quota-adjustment.test.tsx --maxWorkers=1`：8 项通过；涵盖三模式、显式零与空值、原因、服务端拒绝、加载失败、重复点击、响应丢失后重开与原标识重试、已提交但缓存待刷新及其恢复。邮箱两文件的 11 项回归也通过。
+5. `DEV_IMAGE_SOURCE=official .dev/run bun run typecheck`：1,530 个文件、2 个项目无错误；涉及六个 TS/TSX 文件的 oxlint 无 warning/error；15 个新增文案进入七种语言，经规定脚本写入并执行 i18n:sync；临时脚本已删除。`git diff --check` 通过。
+
+本节只记录实际运行的检查。未把独立日志库配置当作主库、未用 mock 替代真实三数据库，也未修改生产余额、部署服务或将调整伪装成实付。
+
+6. `DEV_IMAGE_SOURCE=official .dev/run bun run build` 与 `DEV_IMAGE_SOURCE=official .dev/run go build -o /artifacts/admin-final-app .` 均成功。补充普通管理员可调整普通用户、不可调整同级管理员的回归后，重新编译测试产物，并在三引擎执行 `-test.run '^TestRecordedAdminBalanceTransactionsAndRetries$' -test.count=1 -test.v`，全部通过（build/dev/admin-permissions-*.log）。
+7. Chromium 161 / Playwright 实际访问本次前后端产物的独立 SQLite 测试站点：服务端提交扣减后主动丢弃 HTTP 响应，关闭并重开弹窗，以同一 operation_id 重试，确认 replayed=true；随后将负余额明确覆盖为零，成功并刷新详情。另验证覆盖按钮的 aria-pressed 及零值预览的确认可用状态，避免仅用截图判断交互。
+8. 对该测试站点数据库进行只读核验：测试用户余额为零，邮箱保持原值，仅有两笔管理员调整（-1055、+1055 内部精确值），未创建该用户的 payment 或 gift。重复请求没有第三笔账目。截图位于 build/dev/balance-browser.png；该内部单位只用于技术验证，管理界面使用站点货币金额。
+
+本次测试站点、MySQL 临时实例及本轮创建的 PostgreSQL 测试库在验证后清理，既有开发应用和共享 PostgreSQL / Redis 服务保留。项目工具链使用已缓存的固定镜像；浏览器工具包及运行库使用国内来源，浏览器下载仅本次命令走代理，没有开启全局代理。没有声称覆盖所有客户端、浏览器、数据库最低版本或整个系统的 ASVS 合规验收。

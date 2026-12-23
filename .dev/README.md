@@ -56,7 +56,7 @@ reference/ 保存 2026-11-16 接手时的非敏感背景快照；后续设计变
 
 2026-12-23 已确认的管理员功能需求：[邮箱管理](admin-email-management.md)（代注册选填邮箱、root 修改他人邮箱）与
 [余额调整](admin-balance-adjustment.md)（添加、减少、覆盖及独立账务记录）。按文档中的范围与验收推进，先邮箱后余额；
-当前文档落地不代表业务功能已实现、验证或部署。
+两项功能已在本地分支实现；各自文档记录实际验证和边界，当前尚未推送、发布或部署。
 
 Bun 固定 1.4.4；`.dev/run bun --version`、`.dev/run bun install --frozen-lockfile`、
 `.dev/run bun run typecheck` 在 web/ 内运行，node_modules 单独挂载到本项目缓存。

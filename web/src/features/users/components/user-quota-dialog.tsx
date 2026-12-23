@@ -16,21 +16,44 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState } from 'react'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, useId, useRef, useState } from 'react'
+import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import type { z } from 'zod'
 
 import { Dialog } from '@/components/dialog'
+import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
+import { Textarea } from '@/components/ui/textarea'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatExplicitCurrencyAmount } from '@/lib/currency'
 import { handleServerError } from '@/lib/handle-server-error'
-import { cn } from '@/lib/utils'
+import {
+  getServerErrorSources,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { adjustUserQuota } from '../api'
-import type { QuotaAdjustMode } from '../types'
+import { adjustUserQuota, getAdminBalancePreview } from '../api'
+import {
+  adjustmentAmountPattern,
+  pendingQuotaAdjustmentSchema,
+  quotaAdjustmentSchema,
+} from '../lib/quota-adjustment'
+import type { ManageUserQuotaPayload, QuotaAdjustMode } from '../types'
 
 interface UserQuotaDialogProps {
   open: boolean
@@ -40,141 +63,288 @@ interface UserQuotaDialogProps {
   onSuccess: () => void
 }
 
+const defaultValues: z.infer<typeof quotaAdjustmentSchema> = {
+  mode: 'add',
+  amount: '',
+  reason: '',
+}
+const modeLabels: Record<QuotaAdjustMode, string> = {
+  add: 'Add',
+  subtract: 'Subtract',
+  override: 'Override',
+}
+
 export function UserQuotaDialog(props: UserQuotaDialogProps) {
-  const { t } = useTranslation()
-  const [mode, setMode] = useState<QuotaAdjustMode>('add')
-  const [amount, setAmount] = useState('')
-  const [loading, setLoading] = useState(false)
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const actorID = useAuthStore((s) => s.auth.user?.id)
+  const storageKey = `admin-balance-adjustment:${actorID}:${props.userId}`
+  const formID = useId()
+  const form = useForm({
+    resolver: zodResolver(quotaAdjustmentSchema),
+    defaultValues,
+  })
+  const values = form.watch()
+  const [pending, setPending] = useState<ManageUserQuotaPayload | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [cachePending, setCachePending] = useState(false)
+  const [generation, setGeneration] = useState(0)
+  const submitting = useRef(false)
 
-  const { meta: currencyMeta } = getCurrencyDisplay()
-  const currencyLabel = getCurrencyLabel()
-  const tokensOnly = currencyMeta.kind === 'tokens'
-
-  const amountValue = Number.parseFloat(amount) || 0
-  const quotaValue = parseQuotaFromDollars(Math.abs(amountValue))
-
-  const getPreviewText = () => {
-    const current = props.currentQuota
-    const val = quotaValue
-    switch (mode) {
-      case 'add':
-        return `${t('Current quota')}: ${formatQuota(current)}  +${formatQuota(val)} = ${formatQuota(current + val)}`
-      case 'subtract':
-        return `${t('Current quota')}: ${formatQuota(current)}  -${formatQuota(val)} = ${formatQuota(current - val)}`
-      case 'override': {
-        const overrideQuota = parseQuotaFromDollars(amountValue)
-        return `${t('Current quota')}: ${formatQuota(current)} → ${formatQuota(overrideQuota)}`
-      }
-      default:
-        return ''
-    }
-  }
-
-  const handleConfirm = async () => {
-    if (!amount && mode !== 'override') return
-    if (quotaValue <= 0 && mode !== 'override') return
-
-    setLoading(true)
+  useEffect(() => {
+    if (!props.open) return
+    form.reset(defaultValues)
+    setPending(null)
+    setCachePending(false)
+    setGeneration((previous) => previous + 1)
     try {
-      const value =
-        mode === 'override' ? parseQuotaFromDollars(amountValue) : quotaValue
-      const result = await adjustUserQuota({
-        id: props.userId,
-        action: 'add_quota',
-        mode,
-        value: mode === 'override' ? value : Math.abs(value),
-      })
-      if (result.success) {
-        toast.success(t('Quota adjusted successfully'))
-        setAmount('')
-        setMode('add')
-        props.onOpenChange(false)
-        props.onSuccess()
-      } else {
-        handleServerError(result, t('Failed to adjust quota'))
+      const stored = sessionStorage.getItem(storageKey)
+      if (!stored) return
+      const result = pendingQuotaAdjustmentSchema.safeParse(JSON.parse(stored))
+      if (!result.success || result.data.id !== props.userId) {
+        sessionStorage.removeItem(storageKey)
+        return
       }
-    } catch (e: unknown) {
-      handleServerError(e, t('Failed to adjust quota'))
+      setPending(result.data)
+      form.reset({
+        mode: result.data.mode,
+        amount: result.data.amount,
+        reason: result.data.reason,
+      })
+    } catch (error) {
+      handleServerError(error)
+    }
+  }, [props.open, props.userId, storageKey, form])
+
+  const preview = useQuery({
+    queryKey: [
+      'admin-balance-preview',
+      props.userId,
+      values.mode,
+      values.amount,
+      generation,
+    ],
+    queryFn: async () =>
+      requireServerSuccess(
+        await getAdminBalancePreview(props.userId, values.mode, values.amount)
+      ),
+    enabled:
+      props.open &&
+      !pending &&
+      (values.amount === '' ||
+        (adjustmentAmountPattern.test(values.amount) &&
+          (values.mode === 'override' || Number(values.amount) > 0))),
+    retry: false,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    meta: { errorToast: false },
+  })
+  const data = preview.data?.data
+  const currency = data?.currency || pending?.currency || ''
+  const valid = quotaAdjustmentSchema.safeParse(values).success
+
+  const submit = async () => {
+    if (
+      submitting.current ||
+      (!pending && (!valid || !data || preview.isFetching))
+    ) {
+      return
+    }
+    submitting.current = true
+    setSaving(true)
+    try {
+      let payload = pending
+      if (!payload) {
+        if (!data) return
+        payload = {
+          id: props.userId,
+          action: 'add_quota' as const,
+          mode: values.mode,
+          amount: values.amount,
+          currency,
+          reason: values.reason.trim(),
+          operation_id: crypto.randomUUID(),
+          expected_snapshot: data.snapshot,
+          conversion_key: data.conversion_key,
+        }
+      }
+      // Persist before sending. Reloading/reopening resumes this exact operation;
+      // an uncertain response must never turn the next click into another credit.
+      sessionStorage.setItem(storageKey, JSON.stringify(payload))
+      setPending(payload)
+      const response = await adjustUserQuota(payload)
+      requireServerSuccess(response)
+      if (!response.data) {
+        throw new Error(
+          'Adjustment status is unknown. Retry the same operation.'
+        )
+      }
+      if (response.data.cache_refresh_pending) {
+        setCachePending(true)
+        toast.warning(t('Balance adjustment saved. Cache refresh is pending.'))
+        props.onSuccess()
+        return
+      }
+      sessionStorage.removeItem(storageKey)
+      setPending(null)
+      setCachePending(false)
+      toast.success(t('Quota adjusted successfully'))
+      props.onOpenChange(false)
+      props.onSuccess()
+    } catch (error) {
+      if (
+        getServerErrorSources(error).some(
+          (source) => source.code === 'ADMIN_BALANCE_REJECTED'
+        )
+      ) {
+        sessionStorage.removeItem(storageKey)
+        setPending(null)
+      }
+      handleServerError(error, t('Failed to adjust quota'))
     } finally {
-      setLoading(false)
+      submitting.current = false
+      setSaving(false)
     }
   }
-
-  const handleCancel = () => {
-    setAmount('')
-    setMode('add')
-    props.onOpenChange(false)
-  }
-
-  const placeholder = tokensOnly
-    ? t('Enter amount in tokens')
-    : t('Enter amount in {{currency}}', { currency: currencyLabel })
 
   return (
     <Dialog
       open={props.open}
-      onOpenChange={props.onOpenChange}
+      onOpenChange={(open) => {
+        if (!saving) props.onOpenChange(open)
+      }}
       title={t('Adjust Quota')}
-      description={t('Select an operation mode and enter the amount')}
-      contentHeight='auto'
-      bodyClassName='space-y-4'
+      description={t('Adjust the account wallet separately from gift credit.')}
       footer={
         <>
-          <Button variant='outline' onClick={handleCancel}>
+          <Button
+            variant='outline'
+            disabled={saving}
+            onClick={() => props.onOpenChange(false)}
+          >
             {t('Cancel')}
           </Button>
-          <Button onClick={handleConfirm} disabled={loading}>
-            {loading ? t('Processing...') : t('Confirm')}
+          <Button
+            form={formID}
+            type='submit'
+            disabled={
+              saving ||
+              (!pending &&
+                (!valid || !data || preview.isFetching || preview.isError))
+            }
+          >
+            {pending ? t('Retry adjustment') : t('Confirm')}
           </Button>
         </>
       }
     >
-      <div className='space-y-4'>
-        <div className='text-muted-foreground text-sm'>{getPreviewText()}</div>
-
-        <div className='space-y-2'>
-          <Label>{t('Mode')}</Label>
-          <div className='flex gap-1'>
-            {(['add', 'subtract', 'override'] as const).map((m) => (
+      <Form {...form}>
+        <form
+          id={formID}
+          onSubmit={form.handleSubmit(submit)}
+          className='space-y-4'
+        >
+          {pending ? (
+            <p role='status'>
+              {cachePending
+                ? t('Balance adjustment saved. Cache refresh is pending.')
+                : t(
+                    'An adjustment is awaiting confirmation. Retry it before making another change.'
+                  )}
+            </p>
+          ) : (
+            <>
+              {preview.isError ? (
+                <ErrorState
+                  title={t('Failed to load')}
+                  description={t(
+                    'Refresh the balance preview before confirming.'
+                  )}
+                  className='min-h-0'
+                  onRetry={() => {
+                    void preview.refetch()
+                  }}
+                />
+              ) : (
+                <p className='text-muted-foreground text-sm' aria-live='polite'>
+                  {data
+                    ? `${data.username} (ID: ${props.userId}) · ${formatExplicitCurrencyAmount(data.before, data.currency, locale)} → ${formatExplicitCurrencyAmount(data.after, data.currency, locale)}`
+                    : t('Loading...')}
+                </p>
+              )}
               <Button
-                key={m}
                 type='button'
                 variant='outline'
                 size='sm'
-                className={cn(
-                  mode === m &&
-                    'bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground'
-                )}
+                disabled={saving || preview.isFetching}
                 onClick={() => {
-                  setMode(m)
-                  setAmount('')
+                  void preview.refetch()
                 }}
               >
-                {m === 'add' && t('Add')}
-                {!(m === 'add') && m === 'subtract' && t('Subtract')}
-                {!(m === 'add') && !(m === 'subtract') && t('Override')}
+                {t('Refresh balance')}
               </Button>
-            ))}
+            </>
+          )}
+          <div className='space-y-2'>
+            <Label>{t('Mode')}</Label>
+            <div role='group' aria-label={t('Mode')} className='flex gap-1'>
+              {(['add', 'subtract', 'override'] as const).map((mode) => (
+                <Button
+                  key={mode}
+                  type='button'
+                  size='sm'
+                  variant={values.mode === mode ? 'default' : 'outline'}
+                  aria-pressed={values.mode === mode}
+                  disabled={saving || !!pending}
+                  onClick={() => {
+                    form.setValue('mode', mode)
+                    form.setValue('amount', '')
+                  }}
+                >
+                  {t(modeLabels[mode])}
+                </Button>
+              ))}
+            </div>
           </div>
-        </div>
-
-        <div className='space-y-2'>
-          <Label>
-            {t('Amount')} ({currencyLabel})
-          </Label>
-          <Input
-            type='number'
-            step={tokensOnly ? 1 : 0.000001}
-            min={mode === 'override' ? undefined : 0}
-            placeholder={placeholder}
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleConfirm()
-            }}
+          <FormField
+            control={form.control}
+            name='amount'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>
+                  {t('Amount')} ({currency})
+                </FormLabel>
+                <FormControl>
+                  <Input
+                    inputMode='decimal'
+                    maxLength={30}
+                    disabled={saving || !!pending}
+                    {...field}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
           />
-        </div>
-      </div>
+          <FormField
+            control={form.control}
+            name='reason'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Adjustment reason')}</FormLabel>
+                <FormControl>
+                  <Textarea
+                    maxLength={1000}
+                    disabled={saving || !!pending}
+                    {...field}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </form>
+      </Form>
     </Dialog>
   )
 }

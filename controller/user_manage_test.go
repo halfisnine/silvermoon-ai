@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
 
@@ -641,4 +642,343 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 			assert.Equal(t, tc.want, user.GetSetting())
 		})
 	}
+}
+
+func setupRecordedAdminBalanceTest(t *testing.T) *gorm.DB {
+	t.Helper()
+	previousSettings := *operation_setting.GetGeneralSetting()
+	previousQuota := common.QuotaPerUnit
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	common.QuotaPerUnit = 500000
+	t.Cleanup(func() { *operation_setting.GetGeneralSetting() = previousSettings; common.QuotaPerUnit = previousQuota })
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(append(marketingRegistrationFixtureModels(), &model.MarketingMaintenanceOperation{}, &model.MarketingFunding{}, &model.MarketingAllocation{}, &model.MarketingFundingOperation{}, &model.MarketingDebit{}, &model.MarketingTokenHold{}, &model.Token{})...))
+	return db
+}
+
+func TestRecordedAdminBalanceOverrideNegativeToZero(t *testing.T) {
+	db := setupRecordedAdminBalanceTest(t)
+	createQuotaTestOperator(t, db, common.RoleRootUser)
+	user := model.User{Username: "recorded-wallet", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: -1000, AffCode: "recorded-wallet-aff", AuthVersion: 1}
+	require.NoError(t, db.Create(&user).Error)
+	require.NoError(t, db.Create(&model.MarketingAccount{UserID: user.Id, OriginState: "unverified", PaymentHistory: model.MarketingPaymentHistoryUnknown, PaidReserved: 123, Revision: 7}).Error)
+	money, err := service.AdminBalanceMoney("0")
+	require.NoError(t, err)
+	conversionKey, err := money.ConversionKey()
+	require.NoError(t, err)
+	body := fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":"override","amount":"0","currency":"USD","reason":"Correct the wallet balance","operation_id":"recorded-zero-0001","expected_snapshot":"-1000:7","conversion_key":%q}`, user.Id, conversionKey)
+	response := performManageUserRequest(t, body)
+	var result struct {
+		Success bool
+		Data    struct{ Before, After, Delta, Currency, OperationID string }
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Zero(t, user.Quota)
+	var account model.MarketingAccount
+	require.NoError(t, db.First(&account, "user_id = ?", user.Id).Error)
+	assert.EqualValues(t, 123, account.PaidReserved)
+	assert.Equal(t, "unverified", account.OriginState)
+	assert.Equal(t, model.MarketingPaymentHistoryUnknown, account.PaymentHistory)
+	assert.EqualValues(t, 8, account.Revision)
+	var entry model.MarketingLedgerEntry
+	require.NoError(t, db.Where("user_id = ?", user.Id).First(&entry).Error)
+	assert.Equal(t, "admin_balance_adjustment", entry.Kind)
+	assert.EqualValues(t, 1000, entry.AmountQuota)
+	assert.Zero(t, entry.PaymentID)
+	assert.Zero(t, entry.GiftID)
+	var logCount int64
+	require.NoError(t, model.LOG_DB.Model(&model.Log{}).Count(&logCount).Error)
+	assert.Zero(t, logCount, "an administrator adjustment must not become a top-up log")
+	response = performManageUserRequest(t, body)
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	require.NoError(t, db.Model(&model.MarketingLedgerEntry{}).Where("user_id = ?", user.Id).Count(&logCount).Error)
+	assert.EqualValues(t, 1, logCount)
+}
+
+func recordedBalanceBody(t *testing.T, userID int, mode, amount, operationID, snapshot string) string {
+	t.Helper()
+	money, err := service.AdminBalanceMoney(amount)
+	require.NoError(t, err)
+	key, err := money.ConversionKey()
+	require.NoError(t, err)
+	body, err := common.Marshal(map[string]any{"id": userID, "action": "add_quota", "mode": mode, "amount": amount, "currency": money.Currency, "reason": "Correct account balance", "operation_id": operationID, "expected_snapshot": snapshot, "conversion_key": key})
+	require.NoError(t, err)
+	return string(body)
+}
+
+func TestRecordedAdminBalanceTransactionsAndRetries(t *testing.T) {
+	db := setupRecordedAdminBalanceTest(t)
+	operator := createQuotaTestOperator(t, db, common.RoleRootUser)
+	user := model.User{Username: "balance-retry", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 1000, AffCode: "balance-retry-aff", AuthVersion: 1}
+	require.NoError(t, db.Create(&user).Error)
+	body := recordedBalanceBody(t, user.Id, "add", "0.002", "retry-add-0001", "")
+	require.Contains(t, performManageUserRequest(t, body).Body.String(), `"success":true`)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 2000, user.Quota)
+	// A configuration change cannot reinterpret a committed operation.
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
+	response := performManageUserRequest(t, body)
+	require.Contains(t, response.Body.String(), `"success":true`)
+	assert.Contains(t, response.Body.String(), `"replayed":true`)
+	assert.Contains(t, response.Body.String(), `"currency":"USD"`)
+	conflict := strings.Replace(body, "Correct account balance", "Different reason", 1)
+	response = performManageUserRequest(t, conflict)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Contains(t, response.Body.String(), `"ADMIN_BALANCE_REJECTED"`)
+	// A new operation cannot silently use the old currency conversion.
+	response = performManageUserRequest(t, strings.Replace(body, "retry-add-0001", "new-add-0002", 1))
+	assert.Equal(t, http.StatusConflict, response.Code)
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	subtract := recordedBalanceBody(t, user.Id, "subtract", "0.001", "subtract-0001", "")
+	require.Contains(t, performManageUserRequest(t, subtract).Body.String(), `"success":true`)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 1500, user.Quota)
+	// Stale overwrites fail even when the requested target is explicitly zero.
+	stale := recordedBalanceBody(t, user.Id, "override", "0", "stale-zero-0001", "1000:0")
+	response = performManageUserRequest(t, stale)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	// Replays recheck the administrator's current database role.
+	require.NoError(t, db.Model(&operator).Update("role", common.RoleCommonUser).Error)
+	response = performManageUserRequest(t, body)
+	assert.Equal(t, http.StatusForbidden, response.Code)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 1500, user.Quota)
+	assert.EqualValues(t, 1, user.AuthVersion)
+	// An ordinary administrator retains the existing ability to manage common
+	// users, while a peer administrator remains outside their authority.
+	require.NoError(t, db.Model(&operator).Update("role", common.RoleAdminUser).Error)
+	adminBody := recordedBalanceBody(t, user.Id, "add", "0.001", "ordinary-admin-0001", "")
+	response = adminUserRequest(http.MethodPost, "/api/user/manage", adminBody, "", service.AuthIdentity{UserID: operator.Id}, common.RoleAdminUser, nil, ManageUser)
+	require.Contains(t, response.Body.String(), `"success":true`)
+	require.NoError(t, db.Model(&user).Update("role", common.RoleAdminUser).Error)
+	peerBody := recordedBalanceBody(t, user.Id, "add", "0.001", "peer-admin-0001", "")
+	response = adminUserRequest(http.MethodPost, "/api/user/manage", peerBody, "", service.AuthIdentity{UserID: operator.Id}, common.RoleAdminUser, nil, ManageUser)
+	assert.Equal(t, http.StatusForbidden, response.Code)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 2000, user.Quota)
+	var count int64
+	require.NoError(t, db.Model(&model.MarketingPayment{}).Count(&count).Error)
+	assert.Zero(t, count)
+	require.NoError(t, db.Model(&model.MarketingGift{}).Count(&count).Error)
+	assert.Zero(t, count)
+	require.NoError(t, db.Model(&model.MarketingActivityFact{}).Count(&count).Error)
+	assert.Zero(t, count)
+}
+
+func TestRecordedAdminBalanceLedgerFailureRollsBackWallet(t *testing.T) {
+	db := setupRecordedAdminBalanceTest(t)
+	createQuotaTestOperator(t, db, common.RoleRootUser)
+	user := model.User{Username: "balance-atomic", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 1000, AffCode: "balance-atomic-aff"}
+	require.NoError(t, db.Create(&user).Error)
+	body := recordedBalanceBody(t, user.Id, "add", "0.002", "atomic-add-0001", "")
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:adjustment_ledger_failure", func(tx *gorm.DB) {
+		if tx.Statement.Table == "marketing_v2_ledger" {
+			tx.AddError(errors.New("ledger unavailable"))
+		}
+	}))
+	response := performManageUserRequest(t, body)
+	assert.Equal(t, http.StatusServiceUnavailable, response.Code)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 1000, user.Quota)
+	var count int64
+	require.NoError(t, db.Model(&model.MarketingMaintenanceOperation{}).Count(&count).Error)
+	assert.Zero(t, count)
+	require.NoError(t, db.Callback().Create().Remove("test:adjustment_ledger_failure"))
+	require.Contains(t, performManageUserRequest(t, body).Body.String(), `"success":true`)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 2000, user.Quota)
+}
+
+func TestRecordedAdminBalanceConcurrentOperationsAndDuplicate(t *testing.T) {
+	db := setupRecordedAdminBalanceTest(t)
+	createQuotaTestOperator(t, db, common.RoleRootUser)
+	user := model.User{Username: "balance-concurrent", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 1000, AffCode: "balance-concurrent-aff"}
+	require.NoError(t, db.Create(&user).Error)
+	bodies := []string{recordedBalanceBody(t, user.Id, "add", "0.002", "concurrent-add-1", ""), recordedBalanceBody(t, user.Id, "add", "0.002", "concurrent-add-2", "")}
+	// The third request repeats the first operation identity.
+	bodies = append(bodies, bodies[0])
+	start := make(chan struct{})
+	results := make(chan *httptest.ResponseRecorder, len(bodies))
+	for _, body := range bodies {
+		go func() { <-start; results <- performManageUserRequest(t, body) }()
+	}
+	close(start)
+	for range len(bodies) {
+		response := <-results
+		assert.Contains(t, response.Body.String(), `"success":true`)
+	}
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 3000, user.Quota)
+	var count int64
+	require.NoError(t, db.Model(&model.MarketingLedgerEntry{}).Where("kind = ?", "admin_balance_adjustment").Count(&count).Error)
+	assert.EqualValues(t, 2, count)
+}
+
+func TestRecordedAdminBalanceCacheFailureReturnsCommittedResult(t *testing.T) {
+	db := setupRecordedAdminBalanceTest(t)
+	createQuotaTestOperator(t, db, common.RoleRootUser)
+	server := miniredis.RunT(t)
+	previous := common.RDB
+	common.RDB = redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+	common.RedisEnabled = true
+	t.Cleanup(func() { _ = common.RDB.Close(); common.RDB = previous })
+	user := model.User{Username: "balance-cache", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 1000, AffCode: "balance-cache-aff"}
+	require.NoError(t, db.Create(&user).Error)
+	body := recordedBalanceBody(t, user.Id, "add", "0.002", "cache-add-0001", "")
+	server.SetError("ERR cache unavailable")
+	response := performManageUserRequest(t, body)
+	require.Contains(t, response.Body.String(), `"success":true`)
+	assert.Contains(t, response.Body.String(), `"cache_refresh_pending":true`)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 2000, user.Quota)
+	server.SetError("")
+	response = performManageUserRequest(t, body)
+	require.Contains(t, response.Body.String(), `"success":true`)
+	assert.Contains(t, response.Body.String(), `"replayed":true`)
+	assert.Contains(t, response.Body.String(), `"cache_refresh_pending":false`)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 2000, user.Quota)
+}
+
+func TestRecordedAdminBalancePreservesLateSettlementAndRefund(t *testing.T) {
+	for _, reversal := range []bool{false, true} {
+		t.Run(fmt.Sprint(reversal), func(t *testing.T) {
+			db := setupRecordedAdminBalanceTest(t)
+			createQuotaTestOperator(t, db, common.RoleRootUser)
+			user := model.User{Username: "balance-inflight", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 1000, AffCode: "balance-inflight-aff"}
+			require.NoError(t, db.Create(&user).Error)
+			require.NoError(t, db.Create(&model.MarketingAccount{UserID: user.Id, OpeningQuota: 1000, OriginState: "verified", PaymentHistory: model.MarketingPaymentHistoryUnknown}).Error)
+			var funding *model.MarketingFunding
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				_, err := model.GrantMarketingGift(tx, model.MarketingGiftInput{UserID: user.Id, Kind: "admin_gift", Reference: "original-gift", GrantedAt: 100, Money: model.MarketingMoneySnapshot{Amount: "200", QuotaPerUnit: "1", CurrencyPerUnit: "1", Currency: "USD"}})
+				if err != nil {
+					return err
+				}
+				funding, err = model.ReserveMarketingFunding(tx, model.MarketingReservationInput{UserID: user.Id, Playground: true, RequestReference: "inflight-request", QualifiedAt: 200, Quota: 1000, PricingEvidence: "original-price"})
+				return err
+			}))
+			actual := int64(500)
+			if reversal {
+				require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+					_, err := model.SettleMarketingFunding(tx, model.MarketingSettlementInput{UserID: user.Id, FundingID: funding.ID, Version: 1, ActualQuota: &actual, EvidenceKind: "upstream_progress", Evidence: "observed progress"})
+					return err
+				}))
+			} else {
+				require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+					_, err := model.SettleMarketingFunding(tx, model.MarketingSettlementInput{UserID: user.Id, FundingID: funding.ID, Version: 1, EvidenceKind: "unknown", Evidence: "awaiting actual usage"})
+					return err
+				}))
+			}
+			require.NoError(t, db.First(&user, user.Id).Error)
+			var beforeAccount model.MarketingAccount
+			var beforeFunding model.MarketingFunding
+			var beforeGift model.MarketingGift
+			require.NoError(t, db.First(&beforeAccount, "user_id = ?", user.Id).Error)
+			require.NoError(t, db.First(&beforeFunding, funding.ID).Error)
+			require.NoError(t, db.First(&beforeGift, "user_id = ?", user.Id).Error)
+			body := recordedBalanceBody(t, user.Id, "override", "0", "inflight-zero-0001", fmt.Sprintf("%d:%d", user.Quota, beforeAccount.Revision))
+			require.Contains(t, performManageUserRequest(t, body).Body.String(), `"success":true`)
+			var afterAccount model.MarketingAccount
+			var afterFunding model.MarketingFunding
+			var afterGift model.MarketingGift
+			require.NoError(t, db.First(&afterAccount, "user_id = ?", user.Id).Error)
+			require.NoError(t, db.First(&afterFunding, funding.ID).Error)
+			require.NoError(t, db.First(&afterGift, "user_id = ?", user.Id).Error)
+			assert.Equal(t, beforeAccount.PaidReserved, afterAccount.PaidReserved)
+			assert.Equal(t, beforeAccount.OpeningQuota, afterAccount.OpeningQuota)
+			assert.Equal(t, beforeAccount.OpeningAdjustmentQuota, afterAccount.OpeningAdjustmentQuota)
+			assert.Equal(t, beforeFunding, afterFunding)
+			assert.Equal(t, beforeGift, afterGift)
+			want := -300
+			if reversal {
+				actual = 100
+				want = 300
+			}
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				_, err := model.SettleMarketingFunding(tx, model.MarketingSettlementInput{UserID: user.Id, FundingID: funding.ID, Version: 2, ActualQuota: &actual, Final: true, EvidenceKind: "upstream_terminal", Evidence: "confirmed final usage"})
+				return err
+			}))
+			require.NoError(t, db.First(&user, user.Id).Error)
+			assert.Equal(t, want, user.Quota)
+		})
+	}
+}
+
+func TestRecordedAdminBalanceNoOpAndInvalidAmounts(t *testing.T) {
+	db := setupRecordedAdminBalanceTest(t)
+	createQuotaTestOperator(t, db, common.RoleRootUser)
+	user := model.User{Username: "balance-noop", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 1000, AffCode: "balance-noop-aff"}
+	require.NoError(t, db.Create(&user).Error)
+	require.NoError(t, db.Create(&model.MarketingAccount{UserID: user.Id, OpeningQuota: 1000, OriginState: "unverified", PaymentHistory: model.MarketingPaymentHistoryUnknown, PaidReserved: 17, Revision: 5}).Error)
+	body := recordedBalanceBody(t, user.Id, "override", "0.002", "noop-zero-0001", "1000:5")
+	require.Contains(t, performManageUserRequest(t, body).Body.String(), `"success":true`)
+	var count int64
+	require.NoError(t, db.Model(&model.MarketingLedgerEntry{}).Count(&count).Error)
+	assert.Zero(t, count)
+	var account model.MarketingAccount
+	require.NoError(t, db.First(&account, "user_id = ?", user.Id).Error)
+	assert.EqualValues(t, 5, account.Revision)
+	for i, amount := range []string{"", "0", "-1", "NaN", "1e20", "0.000000000001", "10000000000000000", "1.0000000000001"} {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			invalid := strings.Replace(body, `"mode":"override"`, `"mode":"add"`, 1)
+			invalid = strings.Replace(invalid, `"amount":"0.002"`, fmt.Sprintf(`"amount":%q`, amount), 1)
+			invalid = strings.Replace(invalid, "noop-zero-0001", fmt.Sprintf("invalid-amount-%d", i), 1)
+			response := performManageUserRequest(t, invalid)
+			assert.Contains(t, response.Body.String(), `"success":false`)
+			require.NoError(t, db.First(&user, user.Id).Error)
+			assert.Equal(t, 1000, user.Quota)
+		})
+	}
+}
+
+func TestRecordedAdminBalancePreviewUsesServerCurrency(t *testing.T) {
+	db := setupRecordedAdminBalanceTest(t)
+	operator := createQuotaTestOperator(t, db, common.RoleRootUser)
+	user := model.User{Username: "balance-preview", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: -1000, AffCode: "balance-preview-aff"}
+	require.NoError(t, db.Create(&user).Error)
+	previousRate := operation_setting.USDExchangeRate
+	operation_setting.USDExchangeRate = 7
+	t.Cleanup(func() { operation_setting.USDExchangeRate = previousRate })
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
+	response := adminUserRequest(http.MethodGet, "/api/user/balance_adjustment?mode=override&amount=0", "", "", service.AuthIdentity{UserID: operator.Id}, common.RoleRootUser, gin.Params{{Key: "id", Value: fmt.Sprint(user.Id)}}, GetAdminBalanceAdjustmentPreview)
+	var result struct {
+		Success bool
+		Data    struct{ Before, After, Currency, Snapshot string }
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	assert.Equal(t, "-0.014", result.Data.Before)
+	assert.Equal(t, "0", result.Data.After)
+	assert.Equal(t, "CNY", result.Data.Currency)
+	assert.Equal(t, "-1000:0", result.Data.Snapshot)
+	// A preview creates no financial or origin record.
+	var count int64
+	require.NoError(t, db.Model(&model.MarketingMaintenanceOperation{}).Count(&count).Error)
+	assert.Zero(t, count)
+	require.NoError(t, db.Model(&model.MarketingAccount{}).Count(&count).Error)
+	assert.Zero(t, count)
+}
+
+func TestRecordedAdminBalanceWalletBoundsUseExactSignedDelta(t *testing.T) {
+	db := setupRecordedAdminBalanceTest(t)
+	createQuotaTestOperator(t, db, common.RoleRootUser)
+	user := model.User{Username: "balance-limits", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: -common.MaxWalletQuota, AffCode: "balance-limits-aff"}
+	require.NoError(t, db.Create(&user).Error)
+	amount, _, err := service.MarketingWalletDisplayAmount(common.MaxWalletQuota)
+	require.NoError(t, err)
+	body := recordedBalanceBody(t, user.Id, "override", amount, "limit-override-0001", fmt.Sprintf("%d:0", user.Quota))
+	require.Contains(t, performManageUserRequest(t, body).Body.String(), `"success":true`)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, common.MaxWalletQuota, user.Quota)
+	var entry model.MarketingLedgerEntry
+	require.NoError(t, db.Where("kind = ?", "admin_balance_adjustment").First(&entry).Error)
+	assert.EqualValues(t, 2*common.MaxWalletQuota, entry.AmountQuota)
+	body = recordedBalanceBody(t, user.Id, "add", "0.000002", "limit-add-0001", "")
+	response := performManageUserRequest(t, body)
+	assert.Contains(t, response.Body.String(), `"success":false`)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, common.MaxWalletQuota, user.Quota)
 }
