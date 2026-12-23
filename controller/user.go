@@ -1026,6 +1026,7 @@ func CreateUser(c *gin.Context) {
 	var user model.User
 	err := common.DecodeJson(c.Request.Body, &user)
 	user.Username = strings.TrimSpace(user.Username)
+	user.Email = model.NormalizeEmail(user.Email)
 	if err != nil || user.Username == "" || user.Password == "" {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
@@ -1046,7 +1047,14 @@ func CreateUser(c *gin.Context) {
 		common.ApiErrorT(c, "Cannot create users with permission level equal to or higher than yourself")
 		return
 	}
-	auditParams := map[string]any{"role": user.Role}
+	if user.Email != "" {
+		user.Email, err = service.ValidateAccountEmail(user.Email)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	auditParams := map[string]any{"role": user.Role, "email": user.Email}
 	// Creating an administrator grants privilege just like promoting one.
 	if user.Role >= common.RoleAdminUser {
 		authorization := requireAdminUserProof(c, service.VerificationScopeAdminUserCreate, service.AdminUserCreateContext{Role: user.Role})
@@ -1060,6 +1068,7 @@ func CreateUser(c *gin.Context) {
 		Username:    user.Username,
 		Password:    user.Password,
 		DisplayName: user.DisplayName,
+		Email:       user.Email,
 		Role:        user.Role, // 保持管理员设置的角色
 	}
 	authzTouched := false

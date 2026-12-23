@@ -267,3 +267,22 @@ export async function adminUnbindCustomOAuth(
   )
   return res.data
 }
+
+export async function updateUserEmail(
+  id: number,
+  data: { current_email: string; email: string },
+  proofToken: string
+): Promise<
+  ApiResponse<{
+    email: string
+    cache_refresh_pending: boolean
+    notification_failed: boolean
+  }>
+> {
+  const response = await api.put(
+    `/api/user/${id}/email`,
+    data,
+    securityProofConfig(proofToken)
+  )
+  return response.data
+}

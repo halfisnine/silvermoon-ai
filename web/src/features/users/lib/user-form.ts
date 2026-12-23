@@ -27,7 +27,7 @@ import { quotaUnitsToDollars } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 
 import { DEFAULT_GROUP } from '../constants'
-import { type UserFormData, type User } from '../types'
+import type { UserFormData, User } from '../types'
 
 // ============================================================================
 // Form Schema
@@ -37,6 +37,15 @@ export const userFormSchema = z.object({
   username: z.string().min(1, 'Username is required'),
   display_name: z.string().optional(),
   password: z.string().optional(),
+  email: z
+    .string()
+    .trim()
+    .max(50, 'Please enter a valid email address')
+    .optional()
+    .refine(
+      (value) => !value || z.email().safeParse(value).success,
+      'Please enter a valid email address'
+    ),
   role: z.number().optional(),
   quota_dollars: z.number().min(0).optional(),
   group: z.string().optional(),
@@ -56,6 +65,7 @@ export const USER_FORM_DEFAULT_VALUES: UserFormValues = {
   username: '',
   display_name: '',
   password: '',
+  email: '',
   role: 1, // Default to common user
   quota_dollars: 0,
   group: DEFAULT_GROUP,
@@ -97,6 +107,7 @@ export function transformFormDataToPayload(
   // For create: only send required fields
   if (userId === undefined) {
     payload.role = role
+    payload.email = data.email?.trim() || undefined
   } else {
     // For update: quota is adjusted atomically via /api/user/manage, not sent here
     payload.group = data.group

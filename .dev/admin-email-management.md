@@ -1,7 +1,7 @@
 # 管理员邮箱管理：需求、实现边界与验收
 
 - 确认日期：2026-12-23（北京时间）。
-- 状态：用户已确认需求；当前仅形成开发文档，业务代码尚未实现、验证或部署。
+- 状态：邮箱功能已在本地实现并完成下列验证；尚未推送、发布或部署。
 - 源码基线：custom/main，b9d8b386bb44a15b9909fae14d1cc9d367147c34。
 - 关联事项：[管理员余额调整](admin-balance-adjustment.md)。两项分别实现、验证和提交。
 
@@ -150,4 +150,23 @@
 3. E3：完成真实三数据库验证、受影响浏览器操作及安全控制核对，记录证据，单独提交邮箱功能。
 4. 邮箱项验证完成后，按关联文档推进余额项；分支操作遵守项目“上一分支已合入、从最新远程主分支创建”的规则，不擅自串接未合并工作分支。
 
-当前完成：需求文档。E1～E3 均待执行。本文不代表已修改账号邮箱、通过功能测试、推送代码、发布镜像或部署生产。
+E1、E2 已实现；E3 已完成本节记录的数据库、前端和浏览器验证。本功能没有新增 schema、索引或迁移。
+
+### 2026-12-23 本地实现与验证记录
+
+- 代注册在既有 CreateUser / InsertWithTx 路径增加选填邮箱；邮箱变更由独立 PUT /api/user/:id/email 处理，不扩大普通资料编辑字段。
+- root 的现有 step-up 验证绑定目标、原邮箱和新邮箱；事务重新核对操作者、会话、邮箱归属和旧状态。PAT 不能获取此新增 scope 的 proof。
+- 只更新目标 email；保留 auth version、会话、密码、第三方绑定、余额及 SK。旧的未完成自助变更会因原邮箱已变化而拒绝。
+- 复用 UsersProvider、共享 Dialog、Form、Input 和原验证对话框；新增 UserEmailDialog 只组合本功能的数据加载、地址输入和提交，不替代通用弹窗／确认组件。
+- 复用通知发送机制，新地址收到“管理员修改账号邮箱”通知，不表示客户完成邮箱验证；旧地址沿用变更通知。缓存或通知失败返回已保存及相应警告标志。
+- 前端新增八个文案，七种语言经 add-missing-keys.mjs 写入并执行 i18n:sync；临时脚本已删除。
+
+实际执行：
+
+1. `DEV_IMAGE_SOURCE=official .dev/run go test -c ./controller -o /artifacts/admin-controller.test`；运行该二进制的 `-test.run '^Test(Admin(CreateUserEmail|UserEmail)|SecurityAccountEmail)' -test.count=1 -test.v`。SQLite 3.50.4、MySQL Community 8.4.13、PostgreSQL 17.11 全部通过；MySQL 使用本次临时容器，PostgreSQL 使用共享实例独立测试库，主／日志库分离。网络使用数据库容器命名空间的回环接口，凭据不写进文档。
+2. 覆盖选填／标准化／非法／重复地址、失败无半成品、非 root 与缺失授权、上下文不匹配、过期和单次使用、旧地址冲突、并发唯一归属、会话与账号原状态保留、未完成自助改绑交错；原自助改绑、重发／尝试次数、通知和并发归属测试也通过。
+3. `DEV_IMAGE_SOURCE=official .dev/run bun run test src/features/users/components/__tests__/permissions.test.tsx src/features/users/components/__tests__/step-up-verification.test.tsx --maxWorkers=1`：11 项通过。现有 ComboboxInput 有 Base UI 的 nativeButton 警告，未改动该组件。
+4. `DEV_IMAGE_SOURCE=official .dev/run bun run typecheck`：1,528 个文件、2 个项目无类型错误；涉及九个 TS/TSX 文件的 oxlint 无 warning/error；`bun run build` 成功；`git diff --check` 通过。
+5. 用本次编译的 Go 程序及前端产物启动独立 SQLite 临时测试站点（虚拟机 127.0.0.1:43002），Chromium 161 / Playwright 执行新增用户带邮箱、root 密码验证、修改邮箱、详情刷新，全部通过。测试账号均为本次生成；没有操作生产或原有开发账号。截图与原始输出在忽略目录 build/dev/。
+
+安全控制依据为第 8 节列出的 ASVS 5.0.0 及 OWASP 指导；验证对象是本次新增管理路径和直接受影响的原有流程，不宣称整个项目达到 ASVS 某个级别。没有额外进行通知服务断网、Redis 故障注入、所有登录／找回方式的完整端到端认证验收；这些范围不被上述通过记录替代。

@@ -124,6 +124,7 @@ export interface UserFormData {
   username: string
   display_name: string
   password?: string
+  email?: string // Only used when creating user
   role?: number // Only used when creating user
   quota?: number // Only used when updating user
   group?: string // Only used when updating user

@@ -195,3 +195,43 @@ it('admin cannot edit the audit permission even when the catalog is available', 
   await screen.findByDisplayValue('Managed admin')
   expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
 })
+
+it('administrator creation accepts an optional account email without a customer code', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data: url === '/api/group/' ? ['default'] : { resources: [], roles: [] },
+    },
+  }))
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <UsersProvider>
+        <UsersMutateDrawer open onOpenChange={() => undefined} />
+      </UsersProvider>
+    </QueryClientProvider>
+  )
+  await userEvent.type(screen.getByLabelText('Username'), 'email-member')
+  await userEvent.type(screen.getByLabelText('Password'), 'member-password-1')
+  await userEvent.type(
+    screen.getByLabelText('Email (optional)'),
+    'new@example.com'
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/user/',
+      expect.objectContaining({ email: 'new@example.com' }),
+      {}
+    )
+  )
+  expect(
+    screen.queryByLabelText('Email verification code')
+  ).not.toBeInTheDocument()
+})
