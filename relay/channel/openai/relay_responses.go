@@ -39,6 +39,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		info.StreamStatus = relaycommon.NewStreamStatus()
 	}
 	info.StreamStatus.RequireTerminal()
+	service.ObserveCompensationOutput(info, responseBody, "usage.output_tokens", "usage.completion_tokens")
 	service.ObserveResponsesOutcome(info, &dto.ResponsesStreamResponse{Response: &responsesResponse})
 	if !service.CompleteTokenUsageEvidence([]byte(ojson.GetBytes(responseBody, "usage").Raw)) ||
 		(!hasPositiveOutputUsage(responsesResponse.Usage) && service.ExtractOutputTextFromResponses(&responsesResponse) != "") {

@@ -629,3 +629,166 @@ func TestMarketingAccountingHTTP(t *testing.T) {
 	decode(request(fmt.Sprintf("/api/marketing/admin/accounting/%d", funding.ID), adminBundle.AccessToken), &adminView)
 	assert.Equal(t, "4.5", adminView.Total.Amount, "disabled users retain auditable history")
 }
+
+func TestCompensationHTTP(t *testing.T) {
+	user, _ := setupSecurityEnrollmentTest(t)
+	models := append(marketingRegistrationFixtureModels(), &model.Ability{}, &model.Token{}, &model.QuotaData{}, &model.Channel{}, &model.MarketingFunding{}, &model.MarketingAllocation{}, &model.MarketingTokenHold{}, &model.MarketingFundingOperation{}, &model.MarketingDebit{}, &model.MarketingUsageProjection{})
+	require.NoError(t, model.DB.AutoMigrate(models...))
+	require.NoError(t, model.DB.Create(&model.MarketingFactSequence{ID: 1}).Error)
+	require.NoError(t, model.MigrateCompensation(model.DB))
+	admin := model.User{Username: "comp-http-root", AffCode: "comp-http-root", Role: common.RoleRootUser, Status: common.UserStatusEnabled}
+	other := model.User{Username: "comp-http-other", AffCode: "comp-http-other", Role: common.RoleCommonUser, Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(&admin).Error)
+	require.NoError(t, model.DB.Create(&other).Error)
+	userSession, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "compensation fixture")
+	require.NoError(t, err)
+	adminSession, err := service.CreateLoginSession(admin.Id, "password", "127.0.0.1", "compensation fixture")
+	require.NoError(t, err)
+	otherSession, err := service.CreateLoginSession(other.Id, "password", "127.0.0.1", "compensation fixture")
+	require.NoError(t, err)
+	now := time.Now().Unix()
+	require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: "comp-http-model", ChannelId: 1, Enabled: true}).Error)
+	fundings := make([]*model.MarketingFunding, 2)
+	for i, owner := range []model.User{*user, other} {
+		reference := fmt.Sprintf("comp-http-%d", owner.Id)
+		money := model.MarketingMoneySnapshot{Amount: "100", QuotaPerUnit: "1", CurrencyPerUnit: "1", Currency: "CNY"}
+		pricing, err := common.Marshal(map[string]any{"model": "comp-http-model", "display_money": money})
+		require.NoError(t, err)
+		require.NoError(t, model.WithMarketingTransaction(context.Background(), func(tx *gorm.DB) error {
+			if err := tx.Create(&model.MarketingAccount{UserID: owner.Id, OriginState: "verified", PaymentHistory: model.MarketingPaymentHistoryNone, PaymentHistoryEvidence: "synthetic compensation HTTP account"}).Error; err != nil {
+				return err
+			}
+			if _, err := model.CreditMarketingPayment(tx, model.MarketingPaymentInput{UserID: owner.Id, Kind: "online", Reference: reference, PaidCents: 100, PostedAt: now - 100, Money: money}); err != nil {
+				return err
+			}
+			var err error
+			fundings[i], err = model.ReserveMarketingFunding(tx, model.MarketingReservationInput{UserID: owner.Id, Playground: true, RequestReference: reference, QualifiedAt: now - 60, Quota: 10, PricingEvidence: string(pricing)})
+			if err != nil {
+				return err
+			}
+			amount := int64(10)
+			fundings[i], err = model.SettleMarketingConsumption(tx, model.MarketingSettlementInput{UserID: owner.Id, FundingID: fundings[i].ID, Version: 1, ActualQuota: &amount, Final: true, EvidenceKind: "upstream_terminal", Evidence: `{"compensation_text":true,"usage_confirmed":true,"compensation_output_known":true}`}, model.Log{UserId: owner.Id, Username: owner.Username, RequestId: reference, ModelName: "comp-http-model", PromptTokens: 5, Other: `{"compensation_text":true}`})
+			return err
+		}))
+	}
+	router := gin.New()
+	self := router.Group("/api/compensation/self", middleware.UserAuth())
+	self.GET("/:resource", CompensationRead)
+	self.GET("/:resource/:key", CompensationRead)
+	self.POST("/:resource", CompensationWrite)
+	management := router.Group("/api/compensation/admin", middleware.AdminAuth(), func(c *gin.Context) { c.Set("compensation_admin", true); c.Next() })
+	management.GET("/:resource", CompensationRead)
+	management.POST("/:resource", CompensationWrite)
+	management.PUT("/:resource", CompensationWrite)
+	request := func(method, path, token string, input any) *httptest.ResponseRecorder {
+		body, err := common.Marshal(input)
+		require.NoError(t, err)
+		req := httptest.NewRequest(method, path, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		return response
+	}
+	decode := func(response *httptest.ResponseRecorder, target any) {
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var envelope struct {
+			Success bool
+			Data    common.RawMessage
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &envelope))
+		require.True(t, envelope.Success, response.Body.String())
+		require.NoError(t, common.Unmarshal(envelope.Data, target))
+	}
+	assert.Equal(t, http.StatusUnauthorized, request("GET", "/api/compensation/self/candidates", "", nil).Code)
+	assert.Equal(t, http.StatusForbidden, request("GET", "/api/compensation/admin/requests", userSession.AccessToken, nil).Code)
+	var configuration struct {
+		Rule   model.CompensationRule
+		Models []string
+	}
+	decode(request("GET", "/api/compensation/admin/rule", adminSession.AccessToken, nil), &configuration)
+	assert.Equal(t, []string{"comp-http-model"}, configuration.Rule.UnlimitedModels, "opening draft selects all currently available models")
+	assert.False(t, configuration.Rule.Enabled)
+	configuration.Rule.Enabled, configuration.Rule.StartsAt, configuration.Rule.RecentDays = true, now-86400, 7
+	decode(request("PUT", "/api/compensation/admin/rule", adminSession.AccessToken, map[string]any{"rule": configuration.Rule, "expected_revision": configuration.Rule.Revision}), &configuration)
+	assert.Equal(t, []string{"comp-http-model"}, configuration.Models, "saving preserves model selector options")
+	var candidates model.CompensationCandidatesResult
+	decode(request("GET", "/api/compensation/self/candidates", userSession.AccessToken, nil), &candidates)
+	require.Len(t, candidates.Items, 1)
+	assert.Equal(t, user.Id, candidates.Items[0].UserID)
+	denied := request("POST", "/api/compensation/self/preview", userSession.AccessToken, map[string]any{"funding_ids": []int64{fundings[1].ID}})
+	assert.Equal(t, http.StatusConflict, denied.Code)
+	assert.Contains(t, denied.Body.String(), "COMPENSATION_REJECTED")
+	var manual model.CompensationPreviewResult
+	decode(request("POST", "/api/compensation/admin/preview", adminSession.AccessToken, map[string]any{"funding_ids": []int64{fundings[0].ID, fundings[1].ID}}), &manual)
+	require.Len(t, manual.Items, 2)
+	var unchanged model.User
+	require.NoError(t, model.DB.First(&unchanged, user.Id).Error)
+	assert.Equal(t, 90, unchanged.Quota, "preview never credits or reserves money")
+	var count int64
+	require.NoError(t, model.DB.Model(&model.CompensationRecord{}).Count(&count).Error)
+	assert.Zero(t, count)
+	var preview model.CompensationPreviewResult
+	decode(request("POST", "/api/compensation/self/preview", userSession.AccessToken, map[string]any{"funding_ids": []int64{fundings[0].ID}}), &preview)
+	claim := model.CompensationClaimInput{OperationKey: "http-claim", FundingIDs: []int64{fundings[0].ID}, Fingerprint: preview.Fingerprint}
+	var result model.CompensationOperationResult
+	decode(request("POST", "/api/compensation/self/claim", userSession.AccessToken, claim), &result)
+	require.Len(t, result.Items, 1)
+	var replay model.CompensationOperationResult
+	decode(request("GET", "/api/compensation/self/operations/http-claim", userSession.AccessToken, nil), &replay)
+	assert.Equal(t, result, replay)
+	changedOperation := claim
+	changedOperation.FundingIDs = []int64{fundings[1].ID}
+	conflict := request("POST", "/api/compensation/self/claim", userSession.AccessToken, changedOperation)
+	assert.Equal(t, http.StatusConflict, conflict.Code)
+	assert.Contains(t, conflict.Body.String(), "COMPENSATION_OPERATION_CONFLICT")
+	assert.NotContains(t, conflict.Body.String(), "COMPENSATION_REJECTED")
+	missingOperation := request("GET", "/api/compensation/self/operations/unknown-op", userSession.AccessToken, nil)
+	assert.Equal(t, http.StatusNotFound, missingOperation.Code)
+	assert.NotContains(t, missingOperation.Body.String(), "COMPENSATION_REJECTED", "lookup absence cannot prove an uncertain write never committed")
+	var records struct {
+		Items []model.CompensationRecordView
+		Total int
+	}
+	decode(request("GET", "/api/compensation/self/records", otherSession.AccessToken, nil), &records)
+	assert.Empty(t, records.Items)
+	decode(request("GET", "/api/compensation/self/records", userSession.AccessToken, nil), &records)
+	require.Len(t, records.Items, 1)
+	assert.Equal(t, user.Id, records.Items[0].UserID)
+	monthly, err := service.ReadMarketingPaidConsumption(context.Background(), user.Id, user.Id, false, time.Unix(now, 0).In(time.FixedZone("CST", 8*3600)).Format("2006-01"))
+	require.NoError(t, err)
+	monthlyJSON, err := common.Marshal(monthly)
+	require.NoError(t, err)
+	var consumption struct {
+		Amounts []service.MarketingAccountingMoney
+	}
+	require.NoError(t, common.Unmarshal(monthlyJSON, &consumption))
+	require.Len(t, consumption.Amounts, 1)
+	assert.Equal(t, "0", consumption.Amounts[0].Amount, "monthly paid net consumption includes compensation reversal")
+	// The independent log database contains no consume-log table. All successful
+	// results above come from the authoritative primary financial transaction.
+	assert.False(t, model.LOG_DB.Migrator().HasTable(&model.Log{}))
+	for _, tc := range []struct {
+		name     string
+		err      error
+		status   int
+		rejected bool
+	}{
+		{"changed_conditions", model.ErrCompensationChanged, http.StatusConflict, true},
+		{"uncertain_database_commit", errors.New("synthetic commit acknowledgement loss"), http.StatusInternalServerError, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(response)
+			compensationFailure(c, tc.err)
+			assert.Equal(t, tc.status, response.Code)
+			if tc.rejected {
+				assert.Contains(t, response.Body.String(), "COMPENSATION_REJECTED")
+			} else {
+				assert.NotContains(t, response.Body.String(), "COMPENSATION_REJECTED", "uncertain result requires retrying the original operation")
+			}
+		})
+	}
+}

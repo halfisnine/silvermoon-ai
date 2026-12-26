@@ -47,6 +47,7 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		info.StreamStatus = relaycommon.NewStreamStatus()
 	}
 	info.StreamStatus.RequireTerminal()
+	service.ObserveCompensationOutput(info, body, "usage.output_tokens", "usage.completion_tokens")
 	service.ObserveResponsesOutcome(info, &dto.ResponsesStreamResponse{Response: &responsesResp})
 	if !service.CompleteTokenUsageEvidence([]byte(ojson.GetBytes(body, "usage").Raw)) {
 		common.SetContextKey(c, constant.ContextKeyEstimatedBillingUsage, true)
@@ -110,6 +111,7 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 		accumulator.ProcessEvent(&streamResp)
 		switch streamResp.Type {
 		case "response.completed", "response.done", "response.incomplete":
+			service.ObserveCompensationOutput(info, []byte(data), "response.usage.output_tokens", "response.usage.completion_tokens")
 			finalResponse = streamResp.Response
 			if streamResp.Type == "response.incomplete" {
 				if finalResponse == nil {

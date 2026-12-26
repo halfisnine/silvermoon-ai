@@ -59,6 +59,28 @@ func TestStreamResponseGeminiChat2OpenAIAttachesUsageMetadata(t *testing.T) {
 	require.Nil(t, withoutUsage.Usage)
 }
 
+func TestGeminiCompensationEvidenceDistinguishesZeroFromMissingOutput(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name, usage string
+		known       bool
+	}{
+		{"explicit_zero", `{"promptTokenCount":1,"candidatesTokenCount":0,"totalTokenCount":1}`, true},
+		{"missing_output", `{"promptTokenCount":1,"totalTokenCount":1}`, false},
+		{"null_output", `{"promptTokenCount":1,"candidatesTokenCount":null,"totalTokenCount":1}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-test:generateContent", nil)
+			info := &relaycommon.RelayInfo{OriginModelName: "gemini-test", RelayFormat: types.RelayFormatGemini, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gemini-test"}}
+			payload := `{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP"}],"usageMetadata":` + tc.usage + `}`
+			_, err := GeminiChatHandler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(payload))})
+			require.Nil(t, err)
+			assert.Equal(t, tc.known, info.CompensationOutputKnown)
+		})
+	}
+}
+
 func TestGeminiChatStreamHandlerClaudeFirstFrameUsesUpstreamUsage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()

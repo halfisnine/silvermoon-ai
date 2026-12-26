@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"gorm.io/gorm"
 )
@@ -242,31 +241,7 @@ func ReadMarketingUserGifts(ctx context.Context, userID int, id int64, f Marketi
 // grants whose Money.Amount is the payment face or a conversion unit rather than
 // the awarded face. Current site settings must never rewrite historical money.
 func marketingUserGiftConversion(gift model.MarketingGift) (model.MarketingMoneySnapshot, error) {
-	var amount model.MarketingRewardAmount
-	if err := common.UnmarshalJsonStr(gift.Conversion, &amount); err != nil {
-		return model.MarketingMoneySnapshot{}, err
-	}
-	if amount.Calculation != "" {
-		conversion, err := common.Marshal(amount.Money)
-		if err != nil {
-			return model.MarketingMoneySnapshot{}, err
-		}
-		payment := &model.MarketingPayment{ID: amount.PaymentID, PaidCents: amount.PaidCents, CreditedQuota: amount.CreditedQuota, Conversion: string(conversion)}
-		verified, err := model.CalculateMarketingRewardAmount(amount.Calculation, amount.Ratio, amount.Money, payment)
-		if err != nil || verified != amount || amount.Quota != gift.GrantedQuota {
-			return model.MarketingMoneySnapshot{}, model.ErrMarketingInput
-		}
-		return amount.Money, nil
-	}
-	var snapshot model.MarketingMoneySnapshot
-	if err := common.UnmarshalJsonStr(gift.Conversion, &snapshot); err != nil {
-		return snapshot, err
-	}
-	quota, err := snapshot.Quota()
-	if err != nil || quota != gift.GrantedQuota {
-		return snapshot, model.ErrMarketingInput
-	}
-	return snapshot, nil
+	return model.MarketingGiftConversion(gift)
 }
 
 // Shared by owner-scoped gift details and the administrator projection; the
@@ -297,7 +272,7 @@ func marketingUserGiftView(tx *gorm.DB, gift model.MarketingGift, now int64) (Ma
 			return item, err
 		}
 	}
-	if gift.SourceKind == "admin_gift" {
+	if gift.SourceKind == "admin_gift" || gift.SourceKind == "response_compensation" {
 		return item, nil
 	}
 	var activityReward model.MarketingActivityReward
@@ -333,6 +308,9 @@ func marketingUserGiftView(tx *gorm.DB, gift model.MarketingGift, now int64) (Ma
 }
 
 func marketingGiftSourceKey(kind string) string {
+	if kind == "response_compensation" {
+		return "Empty-response compensation"
+	}
 	if kind == "system_initialization" {
 		return "System initialization gift"
 	}

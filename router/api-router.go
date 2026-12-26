@@ -309,6 +309,17 @@ func SetApiRouter(router *gin.Engine) {
 			}
 		}
 
+		compensationUser := apiRouter.Group("/compensation/self", middleware.UserAuth(), middleware.DisableCache())
+		compensationUser.GET("/:resource", controller.CompensationRead)
+		compensationUser.GET("/:resource/:key", controller.CompensationRead)
+		compensationUser.POST("/:resource", controller.CompensationWrite)
+		compensationAdmin := apiRouter.Group("/compensation/admin", middleware.AdminAuth(), middleware.DisableCache(), func(c *gin.Context) { c.Set("compensation_admin", true); c.Next() })
+		compensationAdmin.GET("/:resource", controller.CompensationRead)
+		compensationAdmin.GET("/:resource/:key", controller.CompensationRead)
+		compensationAdmin.POST("/:resource", controller.CompensationWrite)
+		compensationAdmin.POST("/:resource/:action", controller.CompensationWrite)
+		compensationAdmin.PUT("/:resource", controller.CompensationWrite)
+
 		marketingUser := apiRouter.Group("/marketing/user", middleware.UserAuth(), middleware.DisableCache())
 		marketingUser.GET("/:resource", controller.MarketingUserRead)
 		marketingUser.GET("/:resource/:id", controller.MarketingUserRead)

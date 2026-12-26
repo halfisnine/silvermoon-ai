@@ -188,6 +188,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		usage.CompletionTokens += toolCount * 7
 	}
 
+	service.ObserveCompensationOutput(info, []byte(usageFrame), "usage.completion_tokens", "usage.output_tokens")
 	if !service.CompleteTokenUsageEvidence([]byte(ojson.Get(usageFrame, "usage").Raw)) {
 		common.SetContextKey(c, constant.ContextKeyEstimatedBillingUsage, true)
 	}
@@ -305,6 +306,7 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 			info.CountBillableToolCall(dto.BuildInCallFunctionCall, tc.Function.Name)
 		}
 	}
+	service.ObserveCompensationOutput(info, responseBody, "usage.completion_tokens", "usage.output_tokens")
 	info.ApplyVendorToolUsage(responseBody)
 
 	forceFormat := false

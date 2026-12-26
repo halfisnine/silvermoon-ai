@@ -27,6 +27,7 @@ import { Route as errors404RouteImport } from './routes/(errors)/404'
 import { Route as errors500RouteImport } from './routes/(errors)/500'
 import { Route as errors503RouteImport } from './routes/(errors)/503'
 import { Route as AuthenticatedChat2linkRouteImport } from './routes/_authenticated/chat2link'
+import { Route as AuthenticatedCompensationRouteImport } from './routes/_authenticated/compensation'
 import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_authenticated/system-settings/route'
 import { Route as AboutIndexRouteImport } from './routes/about/index'
 import { Route as OauthProviderRouteImport } from './routes/oauth/$provider'
@@ -47,6 +48,7 @@ import { Route as AuthenticatedDashboardSectionRouteImport } from './routes/_aut
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
 import { Route as AuthenticatedKeysIndexRouteImport } from './routes/_authenticated/keys/index'
 import { Route as AuthenticatedMarketingAdminActivitiesRouteImport } from './routes/_authenticated/marketing-admin/activities'
+import { Route as AuthenticatedMarketingAdminCompensationRouteImport } from './routes/_authenticated/marketing-admin/compensation'
 import { Route as AuthenticatedMarketingAdminGiftsRouteImport } from './routes/_authenticated/marketing-admin/gifts'
 import { Route as AuthenticatedMarketingAdminPoolsRouteImport } from './routes/_authenticated/marketing-admin/pools'
 import { Route as AuthenticatedMarketingAdminRewardsRouteImport } from './routes/_authenticated/marketing-admin/rewards'
@@ -171,6 +173,12 @@ const AuthenticatedChat2linkRoute = AuthenticatedChat2linkRouteImport.update({
   path: '/chat2link',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedCompensationRoute =
+  AuthenticatedCompensationRouteImport.update({
+    id: '/compensation',
+    path: '/compensation',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSystemSettingsRouteRoute =
   AuthenticatedSystemSettingsRouteRouteImport.update({
     id: '/system-settings',
@@ -281,6 +289,12 @@ const AuthenticatedMarketingAdminActivitiesRoute =
   AuthenticatedMarketingAdminActivitiesRouteImport.update({
     id: '/marketing-admin/activities',
     path: '/marketing-admin/activities',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedMarketingAdminCompensationRoute =
+  AuthenticatedMarketingAdminCompensationRouteImport.update({
+    id: '/marketing-admin/compensation',
+    path: '/marketing-admin/compensation',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedMarketingAdminGiftsRoute =
@@ -510,6 +524,7 @@ export interface FileRoutesByFullPath {
   '/500': typeof errors500Route
   '/503': typeof errors503Route
   '/chat2link': typeof AuthenticatedChat2linkRoute
+  '/compensation': typeof AuthenticatedCompensationRoute
   '/oauth/$provider': typeof OauthProviderRoute
   '/about/': typeof AboutIndexRoute
   '/pricing/': typeof PricingIndexRoute
@@ -525,6 +540,7 @@ export interface FileRoutesByFullPath {
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/marketing-admin/activities': typeof AuthenticatedMarketingAdminActivitiesRoute
+  '/marketing-admin/compensation': typeof AuthenticatedMarketingAdminCompensationRoute
   '/marketing-admin/gifts': typeof AuthenticatedMarketingAdminGiftsRoute
   '/marketing-admin/pools': typeof AuthenticatedMarketingAdminPoolsRoute
   '/marketing-admin/rewards': typeof AuthenticatedMarketingAdminRewardsRoute
@@ -582,6 +598,7 @@ export interface FileRoutesByTo {
   '/500': typeof errors500Route
   '/503': typeof errors503Route
   '/chat2link': typeof AuthenticatedChat2linkRoute
+  '/compensation': typeof AuthenticatedCompensationRoute
   '/oauth/$provider': typeof OauthProviderRoute
   '/about': typeof AboutIndexRoute
   '/pricing': typeof PricingIndexRoute
@@ -597,6 +614,7 @@ export interface FileRoutesByTo {
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/marketing-admin/activities': typeof AuthenticatedMarketingAdminActivitiesRoute
+  '/marketing-admin/compensation': typeof AuthenticatedMarketingAdminCompensationRoute
   '/marketing-admin/gifts': typeof AuthenticatedMarketingAdminGiftsRoute
   '/marketing-admin/pools': typeof AuthenticatedMarketingAdminPoolsRoute
   '/marketing-admin/rewards': typeof AuthenticatedMarketingAdminRewardsRoute
@@ -658,6 +676,7 @@ export interface FileRoutesById {
   '/(errors)/500': typeof errors500Route
   '/(errors)/503': typeof errors503Route
   '/_authenticated/chat2link': typeof AuthenticatedChat2linkRoute
+  '/_authenticated/compensation': typeof AuthenticatedCompensationRoute
   '/oauth/$provider': typeof OauthProviderRoute
   '/about/': typeof AboutIndexRoute
   '/pricing/': typeof PricingIndexRoute
@@ -673,6 +692,7 @@ export interface FileRoutesById {
   '/_authenticated/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/_authenticated/marketing-admin/activities': typeof AuthenticatedMarketingAdminActivitiesRoute
+  '/_authenticated/marketing-admin/compensation': typeof AuthenticatedMarketingAdminCompensationRoute
   '/_authenticated/marketing-admin/gifts': typeof AuthenticatedMarketingAdminGiftsRoute
   '/_authenticated/marketing-admin/pools': typeof AuthenticatedMarketingAdminPoolsRoute
   '/_authenticated/marketing-admin/rewards': typeof AuthenticatedMarketingAdminRewardsRoute
@@ -733,6 +753,7 @@ export interface FileRouteTypes {
     | '/500'
     | '/503'
     | '/chat2link'
+    | '/compensation'
     | '/oauth/$provider'
     | '/about/'
     | '/pricing/'
@@ -748,6 +769,7 @@ export interface FileRouteTypes {
     | '/dashboard/$section'
     | '/errors/$error'
     | '/marketing-admin/activities'
+    | '/marketing-admin/compensation'
     | '/marketing-admin/gifts'
     | '/marketing-admin/pools'
     | '/marketing-admin/rewards'
@@ -805,6 +827,7 @@ export interface FileRouteTypes {
     | '/500'
     | '/503'
     | '/chat2link'
+    | '/compensation'
     | '/oauth/$provider'
     | '/about'
     | '/pricing'
@@ -820,6 +843,7 @@ export interface FileRouteTypes {
     | '/dashboard/$section'
     | '/errors/$error'
     | '/marketing-admin/activities'
+    | '/marketing-admin/compensation'
     | '/marketing-admin/gifts'
     | '/marketing-admin/pools'
     | '/marketing-admin/rewards'
@@ -880,6 +904,7 @@ export interface FileRouteTypes {
     | '/(errors)/500'
     | '/(errors)/503'
     | '/_authenticated/chat2link'
+    | '/_authenticated/compensation'
     | '/oauth/$provider'
     | '/about/'
     | '/pricing/'
@@ -895,6 +920,7 @@ export interface FileRouteTypes {
     | '/_authenticated/dashboard/$section'
     | '/_authenticated/errors/$error'
     | '/_authenticated/marketing-admin/activities'
+    | '/_authenticated/marketing-admin/compensation'
     | '/_authenticated/marketing-admin/gifts'
     | '/_authenticated/marketing-admin/pools'
     | '/_authenticated/marketing-admin/rewards'
@@ -1083,6 +1109,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedChat2linkRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/compensation': {
+      id: '/_authenticated/compensation'
+      path: '/compensation'
+      fullPath: '/compensation'
+      preLoaderRoute: typeof AuthenticatedCompensationRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/system-settings': {
       id: '/_authenticated/system-settings'
       path: '/system-settings'
@@ -1221,6 +1254,13 @@ declare module '@tanstack/react-router' {
       path: '/marketing-admin/activities'
       fullPath: '/marketing-admin/activities'
       preLoaderRoute: typeof AuthenticatedMarketingAdminActivitiesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/marketing-admin/compensation': {
+      id: '/_authenticated/marketing-admin/compensation'
+      path: '/marketing-admin/compensation'
+      fullPath: '/marketing-admin/compensation'
+      preLoaderRoute: typeof AuthenticatedMarketingAdminCompensationRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/marketing-admin/gifts': {
@@ -1563,6 +1603,7 @@ const AuthenticatedSystemSettingsRouteRouteWithChildren =
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedSystemSettingsRouteRoute: typeof AuthenticatedSystemSettingsRouteRouteWithChildren
   AuthenticatedChat2linkRoute: typeof AuthenticatedChat2linkRoute
+  AuthenticatedCompensationRoute: typeof AuthenticatedCompensationRoute
   AuthenticatedActivitiesCenterRoute: typeof AuthenticatedActivitiesCenterRoute
   AuthenticatedActivitiesCheckinRoute: typeof AuthenticatedActivitiesCheckinRoute
   AuthenticatedActivitiesInvitationRoute: typeof AuthenticatedActivitiesInvitationRoute
@@ -1572,6 +1613,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedDashboardSectionRoute: typeof AuthenticatedDashboardSectionRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedMarketingAdminActivitiesRoute: typeof AuthenticatedMarketingAdminActivitiesRoute
+  AuthenticatedMarketingAdminCompensationRoute: typeof AuthenticatedMarketingAdminCompensationRoute
   AuthenticatedMarketingAdminGiftsRoute: typeof AuthenticatedMarketingAdminGiftsRoute
   AuthenticatedMarketingAdminPoolsRoute: typeof AuthenticatedMarketingAdminPoolsRoute
   AuthenticatedMarketingAdminRewardsRoute: typeof AuthenticatedMarketingAdminRewardsRoute
@@ -1599,6 +1641,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSystemSettingsRouteRoute:
     AuthenticatedSystemSettingsRouteRouteWithChildren,
   AuthenticatedChat2linkRoute: AuthenticatedChat2linkRoute,
+  AuthenticatedCompensationRoute: AuthenticatedCompensationRoute,
   AuthenticatedActivitiesCenterRoute: AuthenticatedActivitiesCenterRoute,
   AuthenticatedActivitiesCheckinRoute: AuthenticatedActivitiesCheckinRoute,
   AuthenticatedActivitiesInvitationRoute:
@@ -1610,6 +1653,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
   AuthenticatedMarketingAdminActivitiesRoute:
     AuthenticatedMarketingAdminActivitiesRoute,
+  AuthenticatedMarketingAdminCompensationRoute:
+    AuthenticatedMarketingAdminCompensationRoute,
   AuthenticatedMarketingAdminGiftsRoute: AuthenticatedMarketingAdminGiftsRoute,
   AuthenticatedMarketingAdminPoolsRoute: AuthenticatedMarketingAdminPoolsRoute,
   AuthenticatedMarketingAdminRewardsRoute:
