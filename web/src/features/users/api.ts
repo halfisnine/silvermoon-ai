@@ -32,6 +32,8 @@ import type {
   ManageUserAction,
   ManageUserQuotaPayload,
   ApiResponse,
+  AdminBalanceResult,
+  AdminBalancePreview,
 } from './types'
 
 // A step-up proof is single-use, so the request carrying it must never be
@@ -167,7 +169,7 @@ export async function manageUser(
  */
 export async function adjustUserQuota(
   payload: ManageUserQuotaPayload
-): Promise<ApiResponse<Partial<User>>> {
+): Promise<ApiResponse<AdminBalanceResult>> {
   const res = await api.post('/api/user/manage', payload)
   return res.data
 }
@@ -264,6 +266,38 @@ export async function adminUnbindCustomOAuth(
   const res = await api.delete(
     `/api/user/${userId}/oauth/bindings/${providerId}`,
     securityProofConfig(proofToken)
+  )
+  return res.data
+}
+
+export async function updateUserEmail(
+  id: number,
+  data: { current_email: string; email: string },
+  proofToken: string
+): Promise<
+  ApiResponse<{
+    email: string
+    cache_refresh_pending: boolean
+    notification_failed: boolean
+  }>
+> {
+  const response = await api.put(
+    `/api/user/${id}/email`,
+    data,
+    securityProofConfig(proofToken)
+  )
+  return response.data
+}
+
+export async function getAdminBalancePreview(
+  id: number,
+  mode: string,
+  amount: string
+): Promise<ApiResponse<AdminBalancePreview>> {
+  const params = new URLSearchParams({ mode })
+  if (amount !== '') params.set('amount', amount)
+  const res = await api.get(
+    `/api/user/${id}/balance_adjustment?${params.toString()}`
   )
   return res.data
 }

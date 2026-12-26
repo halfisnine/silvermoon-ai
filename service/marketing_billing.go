@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"fmt"
+	"github.com/MoeForge/moego/ojson"
+	"math"
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -278,7 +281,13 @@ func RecordMarketingConsumption(c *gin.Context, info *relaycommon.RelayInfo, par
 		common.SysError(fmt.Sprintf("marketing final pricing evidence encoding failed: %v", err))
 		return true
 	}
-	evidence, err := common.Marshal(map[string]any{"usage": usage, "usage_estimated": estimated, "usage_confirmed": confirmedUsage, "stream_outcome": outcome, "pricing_valid": pricingValid, "fixed_price": fixed, "calculated_quota": params.Quota, "pricing": pricing})
+	// This server-owned marker scopes future automatic compensation to ordinary
+	// text protocols with known usage. Missing historical markers are not zero.
+	textCompensation := info.TaskRelayInfo == nil && !info.AudioUsage && info.BillingImageCount == nil && (info.RelayFormat == relaytypes.RelayFormatOpenAI || info.RelayFormat == relaytypes.RelayFormatClaude || info.RelayFormat == relaytypes.RelayFormatGemini || info.RelayFormat == relaytypes.RelayFormatOpenAIResponses)
+	if usage != nil && (usage.CompletionTokenDetails.ImageTokens != 0 || usage.CompletionTokenDetails.AudioTokens != 0) {
+		textCompensation = false
+	}
+	evidence, err := common.Marshal(map[string]any{"compensation_text": textCompensation, "usage": usage, "usage_estimated": estimated, "usage_confirmed": confirmedUsage, "compensation_output_known": info.CompensationOutputKnown, "stream_outcome": outcome, "pricing_valid": pricingValid, "fixed_price": fixed, "calculated_quota": params.Quota, "pricing": pricing})
 	if err != nil {
 		common.SysError(fmt.Sprintf("marketing usage evidence encoding failed: %v", err))
 		return true
@@ -335,4 +344,19 @@ func MarketingBillingMessage(c *gin.Context, err error) string {
 		key = i18n.MsgFundingInput
 	}
 	return i18n.T(c, key)
+}
+
+// ObserveCompensationOutput records whether the selected authoritative usage
+// frame actually contains a non-negative integer output quantity. A missing
+// field must never become a compensatable zero through a DTO default. No body
+// content is inspected and no existing billing quantity is changed.
+func ObserveCompensationOutput(info *relaycommon.RelayInfo, raw []byte, paths ...string) {
+	info.CompensationOutputKnown = false
+	for _, path := range paths {
+		value, present := ojson.GetBytes(raw, path).Value().(float64)
+		if present && value >= 0 && value <= math.MaxInt32 && value == math.Trunc(value) {
+			info.CompensationOutputKnown = true
+			return
+		}
+	}
 }

@@ -575,7 +575,7 @@ func ReadMarketingPaidConsumption(ctx context.Context, actorID, userID int, admi
 		var after int64
 		for {
 			var rows []model.MarketingLedgerEntry
-			if err := tx.Where("user_id = ? AND gift_id = ? AND kind IN ? AND recorded_at >= ? AND recorded_at < ? AND id > ?", userID, 0, []string{"consume", "consume_reversal"}, start.Unix(), start.AddDate(0, 1, 0).Unix(), after).Order("id").Limit(500).Find(&rows).Error; err != nil {
+			if err := tx.Where("user_id = ? AND gift_id = ? AND kind IN ? AND recorded_at >= ? AND recorded_at < ? AND id > ?", userID, 0, []string{"consume", "consume_reversal", "compensation_reversal"}, start.Unix(), start.AddDate(0, 1, 0).Unix(), after).Order("id").Limit(500).Find(&rows).Error; err != nil {
 				return err
 			}
 			ids := []int64{}
@@ -627,7 +627,7 @@ func ReadMarketingPaidConsumption(ctx context.Context, actorID, userID int, admi
 				units, _ := decimal.NewFromString(snapshot.QuotaPerUnit)
 				rate, _ := decimal.NewFromString(snapshot.CurrencyPerUnit)
 				amount := decimal.NewFromInt(row.AmountQuota).Mul(rate).DivRound(units, 32)
-				if row.Kind == "consume_reversal" {
+				if row.Kind == "consume_reversal" || row.Kind == "compensation_reversal" {
 					amount = amount.Neg()
 				}
 				sums[snapshot.Currency] = sums[snapshot.Currency].Add(amount)

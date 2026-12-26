@@ -344,6 +344,7 @@ func TestInitChannelMetaResetsPerAttemptStreamStateAndPreservesRequestState(t *t
 	require.NoError(t, err)
 
 	info.SendResponseCount = 3
+	info.CompensationOutputKnown = true
 	info.ClaudeToChatStreamState = claudeState
 	info.ChatToGeminiStreamState = geminiState
 	info.LastError = types.NewError(assert.AnError, types.ErrorCodeBadResponseBody)
@@ -360,6 +361,7 @@ func TestInitChannelMetaResetsPerAttemptStreamStateAndPreservesRequestState(t *t
 	info.InitChannelMeta(ctx)
 
 	assert.Zero(t, info.SendResponseCount)
+	assert.False(t, info.CompensationOutputKnown, "a new upstream attempt must establish its own output evidence")
 	assert.Nil(t, info.ClaudeToChatStreamState)
 	assert.Nil(t, info.ChatToGeminiStreamState)
 

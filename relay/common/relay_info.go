@@ -140,7 +140,9 @@ type RelayInfo struct {
 	// 初始免费组可为 nil；若 auto 重试切换到付费组，会在发送前创建。
 	Billing BillingSettler
 	// Host provenance for accumulators that do not carry a Gin context.
-	BillingUsageEstimated bool
+	// CompensationOutputKnown records wire-field presence, not response-body emptiness.
+	CompensationOutputKnown bool
+	BillingUsageEstimated   bool
 	// Exact request characters or measured input-audio duration, not tokenizer estimates.
 	RequestUsageMeasured bool
 	// BillingSource indicates whether this request is billed from wallet quota or subscription.
@@ -272,6 +274,7 @@ func (info *RelayInfo) RequestedImageCount() int {
 
 func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	info.ResponseModel = nil
+	info.CompensationOutputKnown = false
 	info.FinalRequestRelayFormat = ""
 	info.RequestConversionChain = nil
 	info.InitRequestConversionChain()

@@ -96,6 +96,10 @@ function getSystemSettingsNavGroups(
               url: '/marketing-admin/gifts',
             },
             {
+              title: t('Compensation management'),
+              url: '/marketing-admin/compensation',
+            },
+            {
               title: t('Marketing reward records'),
               url: '/marketing-admin/rewards',
             },

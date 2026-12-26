@@ -253,6 +253,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 
 		// 更新使用量统计
 		if metadata := geminiResponse.GetUsageMetadata(); dto.HasGeminiUsageMetadataTokens(metadata) {
+			service.ObserveCompensationOutput(info, []byte(data), "usageMetadata.candidatesTokenCount", "usage_metadata.candidates_token_count")
 			accumulatedUsageMetadata = dto.MergeGeminiUsageMetadataNonZero(accumulatedUsageMetadata, metadata)
 			mappedUsage := buildUsageFromGeminiMetadata(c, accumulatedUsageMetadata, info.GetEstimatePromptTokens())
 			*usage = mappedUsage
@@ -423,6 +424,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
+	service.ObserveCompensationOutput(info, responseBody, "usageMetadata.candidatesTokenCount", "usage_metadata.candidates_token_count")
 	info.ObserveResponseModel(ojson.GetBytes(responseBody, "modelVersion").Str)
 	var grounding geminiGroundingCounter
 	grounding.observe(&geminiResponse)

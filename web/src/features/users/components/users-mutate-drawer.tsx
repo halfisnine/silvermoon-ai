@@ -96,6 +96,7 @@ import {
   transformUserToFormDefaults,
 } from '../lib'
 import type { User } from '../types'
+import { UserEmailDialog } from './user-email-dialog'
 import { UserQuotaDialog } from './user-quota-dialog'
 import { useUsers } from './users-provider'
 
@@ -116,6 +117,8 @@ export function UsersMutateDrawer({
   const currentUser = useAuthStore((s) => s.auth.user)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
+  const [emailDialogOpen, setEmailDialogOpen] = useState(false)
+  const [loadedEmail, setLoadedEmail] = useState(currentRow?.email || '')
   // Matrix as loaded from the server; an unchanged matrix is not resubmitted so
   // routine edits of an administrator do not require step-up verification.
   const loadedPermissions = useRef<AdminPermissionMatrix | undefined>(undefined)
@@ -148,6 +151,7 @@ export function UsersMutateDrawer({
       getUser(currentRow.id)
         .then((result) => {
           if (result.success && result.data) {
+            setLoadedEmail(result.data.email || '')
             loadedPermissions.current = result.data.admin_permissions
             form.reset(transformUserToFormDefaults(result.data))
           } else {
@@ -325,6 +329,27 @@ export function UsersMutateDrawer({
                     </FormItem>
                   )}
                 />
+
+                {!isUpdate && (
+                  <FormField
+                    control={form.control}
+                    name='email'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Email (optional)')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            {...field}
+                            type='email'
+                            maxLength={50}
+                            autoComplete='off'
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
 
                 {!isUpdate && (
                   <FormField
@@ -569,11 +594,26 @@ export function UsersMutateDrawer({
                         </Label>
                         <Input
                           value={
-                            (currentRow?.[key as keyof User] as string) || '-'
+                            (key === 'email'
+                              ? loadedEmail
+                              : (currentRow?.[key as keyof User] as string)) ||
+                            '-'
                           }
                           disabled
                           className='mt-1'
                         />
+                        {key === 'email' &&
+                          currentUser?.role === ROLE.SUPER_ADMIN &&
+                          currentUser.id !== currentRow?.id && (
+                            <Button
+                              type='button'
+                              variant='outline'
+                              className='mt-2'
+                              onClick={() => setEmailDialogOpen(true)}
+                            >
+                              {t('Change email')}
+                            </Button>
+                          )}
                       </div>
                     ))}
                   </div>
@@ -591,6 +631,18 @@ export function UsersMutateDrawer({
           </SheetFooter>
         </SheetContent>
       </Sheet>
+
+      {currentRow && currentUser?.role === ROLE.SUPER_ADMIN && (
+        <UserEmailDialog
+          open={emailDialogOpen}
+          onOpenChange={setEmailDialogOpen}
+          user={currentRow}
+          onSuccess={(email) => {
+            setLoadedEmail(email)
+            triggerRefresh()
+          }}
+        />
+      )}
 
       {/* Adjust Quota Dialog */}
       {currentRow && (

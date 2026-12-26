@@ -45,6 +45,7 @@ func (a *ResponsesUsageAccumulator) Observe(event *dto.ResponsesStreamResponse, 
 	switch event.Type {
 	case "response.completed", "response.done", "response.failed", "response.incomplete", "response.cancelled", "response.canceled":
 		if event.Response != nil {
+			ObserveCompensationOutput(a.info, raw, "response.usage.output_tokens", "response.usage.completion_tokens")
 			if len(raw) > 0 && !CompleteTokenUsageEvidence([]byte(ojson.GetBytes(raw, "response.usage").Raw)) {
 				a.info.BillingUsageEstimated = true
 			}

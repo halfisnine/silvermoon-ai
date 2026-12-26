@@ -27,6 +27,7 @@ import { api } from '@/lib/api'
 
 import type { User } from '../../types'
 import { DataTableRowActions } from '../data-table-row-actions'
+import { UserEmailDialog } from '../user-email-dialog'
 import { UsersDeleteDialog } from '../users-delete-dialog'
 import { UsersProvider, useUsers } from '../users-provider'
 
@@ -197,4 +198,124 @@ it('disabling a user from the row menu binds the proof to the user and action', 
     }),
     expect.anything()
   )
+})
+
+it('changing email verifies the exact target and addresses before saving and refreshing', async () => {
+  const proof = mockVerification('admin.user.email.update', 'email-proof')
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/verify/methods') {
+      return {
+        data: {
+          success: true,
+          data: {
+            scope: 'admin.user.email.update',
+            methods: [{ method: '2fa', available: true }],
+            oauth_providers: [],
+            password_encryption_enabled: false,
+          },
+        },
+      }
+    }
+    return {
+      data: { success: true, data: { ...target, email: 'old@example.com' } },
+    }
+  })
+  const post = vi.spyOn(api, 'post').mockResolvedValue(proof)
+  const put = vi.spyOn(api, 'put').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        email: 'new@example.com',
+        cache_refresh_pending: false,
+        notification_failed: false,
+      },
+    },
+  })
+  const success = vi.fn()
+  const close = vi.fn()
+  renderInProvider(
+    <UserEmailDialog
+      open
+      onOpenChange={close}
+      user={target}
+      onSuccess={success}
+    />
+  )
+  await screen.findByText('old@example.com')
+  await userEvent.type(screen.getByLabelText('New email'), 'NEW@example.com')
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  expect(put).not.toHaveBeenCalled()
+  await completeTwoFactorVerification()
+  await waitFor(() => expect(success).toHaveBeenCalledWith('new@example.com'))
+  expect(close).toHaveBeenCalledWith(false)
+  expect(post).toHaveBeenCalledWith(
+    '/api/verify',
+    expect.objectContaining({
+      scope: 'admin.user.email.update',
+      context: {
+        user_id: 2,
+        current_email: 'old@example.com',
+        email: 'new@example.com',
+      },
+    }),
+    expect.anything()
+  )
+  expect(put).toHaveBeenCalledWith(
+    '/api/user/2/email',
+    { current_email: 'old@example.com', email: 'new@example.com' },
+    expect.objectContaining({
+      headers: { 'X-Security-Proof': 'email-proof' },
+      singleUseAuthorization: true,
+    })
+  )
+})
+
+it('cancelling email verification preserves the input and does not save', async () => {
+  mockVerification('admin.user.email.update', 'email-proof')
+  const put = vi.spyOn(api, 'put')
+  renderInProvider(
+    <UserEmailDialog
+      open
+      onOpenChange={() => undefined}
+      user={target}
+      onSuccess={() => undefined}
+    />
+  )
+  const input = await screen.findByLabelText('New email')
+  await waitFor(() => expect(input).toBeEnabled())
+  await userEvent.type(input, 'new@example.com')
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await screen.findByLabelText('Authenticator code or backup code')
+  await userEvent.keyboard('{Escape}')
+  expect(await screen.findByLabelText('New email')).toHaveValue(
+    'new@example.com'
+  )
+  expect(put).not.toHaveBeenCalled()
+})
+
+it('a rejected email save retains its input and does not refresh', async () => {
+  const proof = mockVerification('admin.user.email.update', 'email-proof')
+  vi.spyOn(api, 'post').mockResolvedValue(proof)
+  vi.spyOn(api, 'put').mockResolvedValue({
+    data: { success: false, message: 'Email address is already in use' },
+  })
+  const success = vi.fn()
+  renderInProvider(
+    <UserEmailDialog
+      open
+      onOpenChange={() => undefined}
+      user={target}
+      onSuccess={success}
+    />
+  )
+  const input = await screen.findByLabelText('New email')
+  await waitFor(() => expect(input).toBeEnabled())
+  await userEvent.type(input, 'new@example.com')
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await completeTwoFactorVerification()
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
+  )
+  expect(screen.getByLabelText('New email')).toHaveValue('new@example.com')
+  expect(success).not.toHaveBeenCalled()
 })

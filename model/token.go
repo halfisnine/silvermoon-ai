@@ -495,7 +495,7 @@ func InvalidateUserTokensCache(userId int) error {
 	}
 	var tokens []Token
 	if err := DB.Unscoped().
-		Select("id", commonKeyCol).
+		Select([]string{"id", "key"}).
 		Where("user_id = ?", userId).
 		Find(&tokens).Error; err != nil {
 		return err

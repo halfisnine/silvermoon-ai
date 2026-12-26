@@ -475,6 +475,8 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   login: 'Logged in successfully via {{method}}',
   // User management
   'user.create': 'Created user {{username}} (role {{role}})',
+  'user.balance_adjustment': 'Adjusted wallet balance for user {{username}}',
+  'user.email_update': 'Updated email for user {{username}}',
   'user.update': 'Updated user {{username}} (ID: {{id}})',
   'user.delete': 'Deleted user {{username}} (ID: {{id}})',
   'user.account_delete': 'Account deletion',

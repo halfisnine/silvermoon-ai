@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -388,4 +389,182 @@ func TestAdminUserVerificationPolicy(t *testing.T) {
 		require.NoError(t, model.DB.Model(&model.AuthFlow{}).Count(&flows).Error)
 		assert.Zero(t, flows)
 	})
+}
+
+func TestAdminCreateUserEmailOptionalAndAtomic(t *testing.T) {
+	_, identity, target := setupAdminUserTest(t)
+	previousDomain, previousAlias := common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled
+	common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled = false, false
+	t.Cleanup(func() {
+		common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled = previousDomain, previousAlias
+	})
+	require.NoError(t, model.DB.Model(target).Update("email", "occupied@example.com").Error)
+	for i, test := range []struct {
+		email string
+		want  string
+		ok    bool
+	}{
+		{"", "", true},
+		{"  NEW@Example.COM  ", "new@example.com", true},
+		{"not-an-email", "", false},
+		{"Occupied@example.com", "", false},
+	} {
+		username := fmt.Sprintf("email-member-%d", i)
+		body, err := common.Marshal(map[string]any{"username": username, "password": "member-password-1", "role": 1, "email": test.email})
+		require.NoError(t, err)
+		response := adminUserRequest(http.MethodPost, "/api/user/", string(body), "", identity, common.RoleAdminUser, nil, CreateUser)
+		var result securityEnrollmentResponse
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		assert.Equal(t, test.ok, result.Success, response.Body.String())
+		var users []model.User
+		require.NoError(t, model.DB.Where("username = ?", username).Find(&users).Error)
+		if test.ok {
+			require.Len(t, users, 1)
+			assert.Equal(t, test.want, users[0].Email)
+		} else {
+			assert.Empty(t, users)
+		}
+	}
+}
+
+func TestAdminUserEmailBoundProofAndPreservedState(t *testing.T) {
+	_, identity, target := setupAdminUserTest(t)
+	previousDomain, previousAlias := common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled
+	common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled = false, false
+	t.Cleanup(func() {
+		common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled = previousDomain, previousAlias
+	})
+	require.NoError(t, model.DB.Model(target).Updates(map[string]any{"email": "old@example.com", "quota": 1234}).Error)
+	targetSession, err := service.CreateLoginSession(target.Id, "password", "127.0.0.1", "email-test")
+	require.NoError(t, err)
+	targetIdentity, err := service.ParseAccessToken(targetSession.AccessToken)
+	require.NoError(t, err)
+	context := service.AdminUserEmailContext{UserID: target.Id, CurrentEmail: "old@example.com", Email: "new@example.com"}
+	payload, err := common.Marshal(context)
+	require.NoError(t, err)
+	operation := service.VerificationOperation{Scope: service.VerificationScopeAdminUserEmailUpdate, Context: payload}
+	params := gin.Params{{Key: "id", Value: fmt.Sprint(target.Id)}}
+	for _, test := range []struct {
+		role int
+		code string
+	}{
+		{common.RoleAdminUser, ""}, {common.RoleRootUser, "SECURITY_PROOF_REQUIRED"},
+	} {
+		response := adminUserRequest(http.MethodPut, "/api/user/email", string(payload), "", identity, test.role, params, AdminUpdateUserEmail)
+		var result securityEnrollmentResponse
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		assert.False(t, result.Success)
+		assert.Equal(t, http.StatusForbidden, response.Code)
+		assert.Equal(t, test.code, result.Code)
+	}
+	proof := issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	wrong := strings.Replace(string(payload), "new@example.com", "other@example.com", 1)
+	response := adminUserRequest(http.MethodPut, "/api/user/email", wrong, proof, identity, common.RoleRootUser, params, AdminUpdateUserEmail)
+	var result securityEnrollmentResponse
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	assert.False(t, result.Success)
+	assert.Equal(t, "SECURITY_PROOF_CONTEXT_MISMATCH", result.Code)
+
+	proof = issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	response = adminUserRequest(http.MethodPut, "/api/user/email", string(payload), proof, identity, common.RoleRootUser, params, AdminUpdateUserEmail)
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	var stored model.User
+	require.NoError(t, model.DB.First(&stored, target.Id).Error)
+	assert.Equal(t, "new@example.com", stored.Email)
+	assert.Equal(t, target.AuthVersion, stored.AuthVersion)
+	assert.Equal(t, target.GitHubId, stored.GitHubId)
+	assert.Equal(t, 1234, stored.Quota)
+	assert.Equal(t, target.Password, stored.Password)
+	require.NoError(t, model.ValidateAuthSessionWithTx(model.DB, targetIdentity))
+	var audit model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ?", "user.email_update").Last(&audit).Error)
+	auditJSON, err := common.Marshal(audit)
+	require.NoError(t, err)
+	assert.Contains(t, string(auditJSON), "new@example.com")
+	assert.NotContains(t, string(auditJSON), proof)
+	response = adminUserRequest(http.MethodPut, "/api/user/email", string(payload), proof, identity, common.RoleRootUser, params, AdminUpdateUserEmail)
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	assert.False(t, result.Success)
+	assert.Equal(t, "SECURITY_PROOF_CONSUMED", result.Code)
+}
+
+func TestAdminUserEmailRejectsStaleAndDuplicateAddress(t *testing.T) {
+	_, identity, target := setupAdminUserTest(t)
+	require.NoError(t, model.DB.Model(target).Update("email", "current@example.com").Error)
+	other := model.User{Username: "email-owner", AffCode: "email-owner-aff", Email: "occupied@example.com", Role: common.RoleCommonUser, Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(&other).Error)
+	for _, test := range []struct{ current, email string }{
+		{"stale@example.com", "new@example.com"},
+		{"current@example.com", "occupied@example.com"},
+	} {
+		_, err := model.AdminSetUserEmail(identity, target.Id, test.current, test.email)
+		require.Error(t, err)
+		var stored model.User
+		require.NoError(t, model.DB.First(&stored, target.Id).Error)
+		assert.Equal(t, "current@example.com", stored.Email)
+	}
+}
+
+func TestAdminUserEmailRejectsExpiredAuthorization(t *testing.T) {
+	_, identity, target := setupAdminUserTest(t)
+	context := service.AdminUserEmailContext{UserID: target.Id, CurrentEmail: "", Email: "new@example.com"}
+	payload, err := common.Marshal(context)
+	require.NoError(t, err)
+	proof := issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: service.VerificationScopeAdminUserEmailUpdate, Context: payload}, service.VerificationMethodPassword)
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeSecurityProof).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	response := adminUserRequest(http.MethodPut, "/api/user/email", string(payload), proof, identity, common.RoleRootUser, gin.Params{{Key: "id", Value: fmt.Sprint(target.Id)}}, AdminUpdateUserEmail)
+	var result securityEnrollmentResponse
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	assert.False(t, result.Success)
+	assert.Equal(t, "SECURITY_PROOF_EXPIRED", result.Code)
+	var stored model.User
+	require.NoError(t, model.DB.First(&stored, target.Id).Error)
+	assert.Empty(t, stored.Email)
+}
+
+func TestAdminUserEmailConcurrentOwnership(t *testing.T) {
+	_, identity, target := setupAdminUserTest(t)
+	other := model.User{Username: "email-racer", AffCode: "email-racer-aff", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1}
+	require.NoError(t, model.DB.Create(&other).Error)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, id := range []int{target.Id, other.Id} {
+		go func() {
+			<-start
+			_, err := model.AdminSetUserEmail(identity, id, "", "concurrent@example.com")
+			results <- err
+		}()
+	}
+	close(start)
+	successes := 0
+	for range 2 {
+		if <-results == nil {
+			successes++
+		}
+	}
+	assert.Equal(t, 1, successes)
+	var count int64
+	require.NoError(t, model.DB.Model(&model.User{}).Where("email = ?", "concurrent@example.com").Count(&count).Error)
+	assert.EqualValues(t, 1, count)
+}
+
+func TestAdminUserEmailPreventsPendingSelfServiceOverwrite(t *testing.T) {
+	_, identity, target := setupAdminUserTest(t)
+	_ = newSecurityMailbox(t)
+	bundle, err := service.CreateLoginSession(target.Id, "password", "127.0.0.1", "email-pending-test")
+	require.NoError(t, err)
+	targetIdentity, err := service.ParseAccessToken(bundle.AccessToken)
+	require.NoError(t, err)
+	flow := startSecurityEmailBinding(t, targetIdentity, "self-service@example.com", service.VerificationMethodPassword)
+	_, err = model.AdminSetUserEmail(identity, target.Id, "", "admin-set@example.com")
+	require.NoError(t, err)
+	_, err = service.FinishEmailBinding(targetIdentity, flow.FlowToken, "123456", "")
+	assert.ErrorIs(t, err, model.ErrAccountBindingChanged)
+	var stored model.User
+	require.NoError(t, model.DB.First(&stored, target.Id).Error)
+	assert.Equal(t, "admin-set@example.com", stored.Email)
+	scope, listed := service.AccessTokenVerificationScope(service.VerificationScopeAdminUserEmailUpdate)
+	assert.True(t, listed)
+	assert.Empty(t, scope)
 }

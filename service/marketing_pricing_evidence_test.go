@@ -226,3 +226,29 @@ func TestMarketingRealtimeRatioPricingIgnoresUnusedFixedPriceSentinel(t *testing
 	require.NoError(t, err)
 	assert.EqualValues(t, 30, cost)
 }
+
+func TestCompensationOutputEvidenceRequiresAnActualBoundedOutputField(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		known     bool
+	}{
+		{"missing_usage", `{}`, false},
+		{"input_only", `{"usage":{"prompt_tokens":100}}`, false},
+		{"null_output", `{"usage":{"completion_tokens":null}}`, false},
+		{"explicit_zero", `{"usage":{"completion_tokens":0}}`, true},
+		{"explicit_one", `{"usage":{"completion_tokens":1}}`, true},
+		{"negative", `{"usage":{"completion_tokens":-1}}`, false},
+		{"fraction", `{"usage":{"completion_tokens":0.5}}`, false},
+		{"above_int32", `{"usage":{"completion_tokens":2147483648}}`, false},
+		{"int32_boundary", `{"usage":{"completion_tokens":2147483647}}`, true},
+		{"numeric_string", `{"usage":{"completion_tokens":"0"}}`, false},
+		{"boolean", `{"usage":{"completion_tokens":false}}`, false},
+		{"alternative_protocol_path", `{"response":{"usage":{"output_tokens":0}}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := &relaycommon.RelayInfo{CompensationOutputKnown: true}
+			ObserveCompensationOutput(info, []byte(tc.raw), "usage.completion_tokens", "response.usage.output_tokens")
+			assert.Equal(t, tc.known, info.CompensationOutputKnown)
+		})
+	}
+}

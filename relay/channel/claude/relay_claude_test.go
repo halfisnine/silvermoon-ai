@@ -24,6 +24,28 @@ func commonPointer[T any](value T) *T {
 	return &value
 }
 
+func TestClaudeCompensationEvidenceDistinguishesZeroFromMissingOutput(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name, usage string
+		known       bool
+	}{
+		{"explicit_zero", `{"input_tokens":1,"output_tokens":0}`, true},
+		{"missing_output", `{"input_tokens":1}`, false},
+		{"null_output", `{"input_tokens":1,"output_tokens":null}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			info := &relaycommon.RelayInfo{OriginModelName: "claude-test", RelayFormat: types.RelayFormatClaude}
+			payload := `{"type":"message","role":"assistant","content":[],"stop_reason":"end_turn","usage":` + tc.usage + `}`
+			err := HandleClaudeResponseData(c, info, &ClaudeResponseInfo{Usage: &dto.Usage{}}, nil, []byte(payload))
+			require.Nil(t, err)
+			assert.Equal(t, tc.known, info.CompensationOutputKnown)
+		})
+	}
+}
+
 func TestClaudeStreamFinalUsageEstimatesOnlyUncountedUsage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {

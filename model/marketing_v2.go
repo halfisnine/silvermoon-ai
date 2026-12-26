@@ -191,7 +191,10 @@ func migrateMarketingV2(db *gorm.DB) error {
 	if err := BackfillMarketingAdminGroups(db); err != nil {
 		return err
 	}
-	return initializeMarketingFactSequence(db)
+	if err := initializeMarketingFactSequence(db); err != nil {
+		return err
+	}
+	return MigrateCompensation(db)
 }
 
 // MarketingMoneySnapshot stores the display amount and its actual conversion

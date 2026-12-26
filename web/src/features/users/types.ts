@@ -124,6 +124,7 @@ export interface UserFormData {
   username: string
   display_name: string
   password?: string
+  email?: string // Only used when creating user
   role?: number // Only used when creating user
   quota?: number // Only used when updating user
   group?: string // Only used when updating user
@@ -145,7 +146,28 @@ export interface ManageUserQuotaPayload {
   id: number
   action: 'add_quota'
   mode: QuotaAdjustMode
-  value: number
+  amount: string
+  currency: string
+  reason: string
+  operation_id: string
+  expected_snapshot: string
+  conversion_key: string
+}
+
+export interface AdminBalanceResult {
+  operation_id: string
+  username: string
+  before: string
+  after: string
+  delta: string
+  currency: string
+  cache_refresh_pending?: boolean
+  replayed?: boolean
+}
+
+export interface AdminBalancePreview extends AdminBalanceResult {
+  snapshot: string
+  conversion_key: string
 }
 
 // ============================================================================

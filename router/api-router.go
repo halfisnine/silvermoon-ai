@@ -162,9 +162,11 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.DELETE("/:id/oauth/bindings/:provider_id", controller.UnbindCustomOAuthByAdmin)
 				adminRoute.DELETE("/:id/bindings/:binding_type", controller.AdminClearUserBinding)
 				adminRoute.GET("/:id", controller.GetUser)
+				adminRoute.GET("/:id/balance_adjustment", middleware.DisableCache(), controller.GetAdminBalanceAdjustmentPreview)
 				adminRoute.POST("/", controller.CreateUser)
 				adminRoute.POST("/manage", controller.ManageUser)
 				adminRoute.PUT("/", controller.UpdateUser)
+				adminRoute.PUT("/:id/email", middleware.RootAuth(), middleware.DisableCache(), controller.AdminUpdateUserEmail)
 				adminRoute.DELETE("/:id", controller.DeleteUser)
 				adminRoute.DELETE("/:id/reset_passkey", controller.AdminResetPasskey)
 
@@ -306,6 +308,17 @@ func SetApiRouter(router *gin.Engine) {
 				tokenUsageRoute.GET("/", controller.GetTokenUsage)
 			}
 		}
+
+		compensationUser := apiRouter.Group("/compensation/self", middleware.UserAuth(), middleware.DisableCache())
+		compensationUser.GET("/:resource", controller.CompensationRead)
+		compensationUser.GET("/:resource/:key", controller.CompensationRead)
+		compensationUser.POST("/:resource", controller.CompensationWrite)
+		compensationAdmin := apiRouter.Group("/compensation/admin", middleware.AdminAuth(), middleware.DisableCache(), func(c *gin.Context) { c.Set("compensation_admin", true); c.Next() })
+		compensationAdmin.GET("/:resource", controller.CompensationRead)
+		compensationAdmin.GET("/:resource/:key", controller.CompensationRead)
+		compensationAdmin.POST("/:resource", controller.CompensationWrite)
+		compensationAdmin.POST("/:resource/:action", controller.CompensationWrite)
+		compensationAdmin.PUT("/:resource", controller.CompensationWrite)
 
 		marketingUser := apiRouter.Group("/marketing/user", middleware.UserAuth(), middleware.DisableCache())
 		marketingUser.GET("/:resource", controller.MarketingUserRead)
