@@ -94,8 +94,8 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		common.SysLog(common.LogText("error unmarshalling stream response: %s", err.Error()))
 		return types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
-	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
-		return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
+	if apiErr := helper.UpstreamResponseError(c, []byte(data)); apiErr != nil {
+		return apiErr
 	}
 	if claudeResponse.Type == "message_delta" {
 		service.ObserveCompensationOutput(info, []byte(data), "usage.output_tokens")
@@ -306,6 +306,9 @@ func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, clau
 	}
 	relayconvert.FinalizeClaudeStreamBillingUsage(claudeInfo)
 
+	if info.UpstreamResponseError != nil {
+		return
+	}
 	if info.RelayFormat == types.RelayFormatClaude {
 		//
 	} else if info.RelayFormat == types.RelayFormatOpenAI {
@@ -345,6 +348,11 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 	}
 	var err *types.NewAPIError
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+		if apiErr := helper.UpstreamResponseError(c, []byte(data)); apiErr != nil {
+			helper.RecordStreamResponseError(info, apiErr)
+			sr.Stop(nil)
+			return
+		}
 		err = HandleStreamResponseData(c, info, claudeInfo, data)
 		if err != nil {
 			sr.Stop(err)
@@ -355,6 +363,9 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 		return nil, err
 	}
 
+	if info.UpstreamResponseError != nil && claudeInfo.ResponseText.Len() == 0 && claudeInfo.ToolUseCount == 0 && buildOpenAIStyleUsageFromClaudeUsage(claudeInfo.Usage).TotalTokens == 0 {
+		return nil, info.UpstreamResponseError
+	}
 	HandleStreamFinalResponse(c, info, claudeInfo)
 	return claudeInfo.Usage, nil
 }
@@ -365,8 +376,8 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
-	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
-		return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
+	if apiErr := helper.UpstreamResponseError(c, []byte(data)); apiErr != nil {
+		return apiErr
 	}
 	service.ObserveCompensationOutput(info, data, "usage.output_tokens")
 	info.ObserveResponseModel(claudeResponse.Model)

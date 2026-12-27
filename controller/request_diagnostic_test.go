@@ -496,7 +496,7 @@ func TestRequestDiagnosticCompletionBoundary(t *testing.T) {
 		{name: "malformed_json", body: chat[:len(chat)-1], cancelAfter: true, want: "relay_error"},
 		{name: "chat_missing_finish_reason", body: strings.ReplaceAll(chat, `,"finish_reason":"stop"`, ""), cancelAfter: true, want: "missing_terminal"},
 		{name: "chat_missing_choices_with_usage", body: `{"usage":{"prompt_tokens":5,"completion_tokens":2}}`, cancelAfter: true, want: "missing_terminal"},
-		{name: "supplier_error_with_usage", body: `{"error":{"type":"supplier_error","message":"failed"},"usage":{"prompt_tokens":5,"completion_tokens":2}}`, want: "relay_error"},
+		{name: "supplier_error_with_usage", body: `{"error":{"type":"supplier_error","message":"failed"},"usage":{"prompt_tokens":5,"completion_tokens":2}}`, want: "response_failed"},
 		{name: "write_failure", body: chat, writer: "failed", cancelAfter: true, want: "caller_write_failed"},
 		{name: "short_write", body: chat, writer: "short", cancelAfter: true, want: "caller_write_failed"},
 		{name: "flush_failure_after_body", body: chat, writer: "flush", cancelAfter: true, want: "caller_write_failed"},

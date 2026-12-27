@@ -159,13 +159,15 @@ def build(package):
          f'/artifacts/compensation-validation/{package}.test', f'./{package}'], env=env)
 
 
-def matrix(package):
+def matrix(package, suite="compensation"):
     binary = ARTIFACTS / ('release-candidate' if package == 'release' else f'{package}.test')
     if not binary.is_file():
         raise SystemExit('Build first: .dev/compensation-validation.py build')
     stamp = datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S') + secrets.token_hex(3)
     database = ('compensation_release_' if package == 'release' else 'marketing_v2_behavior_compensation_') + stamp
     databases = [database]
+    if suite == "stream-error":
+        databases.append(database + "_logs")
     if package == 'release':
         databases += [database + suffix for suffix in ('_log', '_fresh', '_fresh_log')]
     mysql_name = 'silvermoon-compensation-mysql-' + stamp
@@ -231,6 +233,12 @@ def matrix(package):
                 if package == 'controller':
                     network = 'none' if dialect == 'sqlite' else 'container:' + (mysql_name if dialect == 'mysql' else 'dev-shared-postgres-1')
                     test_filter = '^TestCompensationHTTP$'
+                    if suite == 'stream-error':
+                        test_filter = '^Test(UpstreamProtocolFailureAccounting|ResponsesStreamOutcomesPreserveAccounting|ResponsesWebSocketAmbiguousControlErrorClosesAndSettlesOnce|ResponsesWebSocketIgnoresLateErrorForPreviousResponse)$'
+                        values += [
+                            f'TEST_RESPONSES_SQL_DSN=' + (f'root:{mysql_password}@tcp(127.0.0.1:3306)/{database}?charset=utf8mb4&parseTime=true&loc=UTC' if dialect == 'mysql' else f'postgres://{quote(user)}:{quote(private["DEV_DB_PASSWORD"], safe="")}@127.0.0.1:5432/{database}?sslmode=disable' if dialect == 'postgres' else ''),
+                            f'TEST_RESPONSES_LOG_SQL_DSN=' + (f'root:{mysql_password}@tcp(127.0.0.1:3306)/{database}_logs?charset=utf8mb4&parseTime=true&loc=UTC' if dialect == 'mysql' else f'postgres://{quote(user)}:{quote(private["DEV_DB_PASSWORD"], safe="")}@127.0.0.1:5432/{database}_logs?sslmode=disable' if dialect == 'postgres' else '')]
+
                     values += [f'TEST_SECURITY_DIALECT={dialect}',
                                f'TEST_MYSQL_DSN=root:{mysql_password}@tcp(127.0.0.1:3306)/{database}?charset=utf8mb4&parseTime=true&loc=UTC',
                                f'TEST_POSTGRES_DSN=postgres://{quote(user)}:{quote(private["DEV_DB_PASSWORD"], safe="")}@127.0.0.1:5432/{database}?sslmode=disable']
@@ -306,5 +314,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('phase', choices=('build', 'run'))
     parser.add_argument('--package', choices=('model', 'controller', 'service', 'release'), default='model')
+    parser.add_argument('--suite', choices=('compensation', 'stream-error'), default='compensation')
     args = parser.parse_args()
-    build(args.package) if args.phase == 'build' else matrix(args.package)
+    build(args.package) if args.phase == 'build' else matrix(args.package, args.suite)

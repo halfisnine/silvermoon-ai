@@ -39,8 +39,17 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 
-	if oaiError := responsesResp.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
-		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
+	if apiErr := helper.UpstreamResponseError(c, body); apiErr != nil {
+		usage := relayconvert.UsageFromResponsesUsage(responsesResp.Usage)
+		if !service.HasBillableResponseUsage(info, usage) {
+			return nil, apiErr
+		}
+		if info.StreamStatus == nil {
+			info.StreamStatus = relaycommon.NewStreamStatus()
+		}
+		helper.RecordStreamResponseError(info, apiErr)
+		service.ObserveCompensationOutput(info, body, "usage.output_tokens", "usage.completion_tokens")
+		return usage, nil
 	}
 
 	if info.StreamStatus == nil {
@@ -106,6 +115,17 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 		if streamResp.Response != nil && streamResp.Response.Usage != nil &&
 			!service.CompleteTokenUsageEvidence([]byte(ojson.Get(data, "response.usage").Raw)) {
 			common.SetContextKey(c, constant.ContextKeyEstimatedBillingUsage, true)
+		}
+		if apiErr := helper.UpstreamResponseError(c, []byte(data)); apiErr != nil {
+			helper.RecordStreamResponseError(info, apiErr)
+			if streamResp.Response != nil {
+				usage := relayconvert.UsageFromResponsesUsage(streamResp.Response.Usage)
+				if service.HasBillableResponseUsage(info, usage) {
+					service.ObserveCompensationOutput(info, []byte(data), "response.usage.output_tokens", "response.usage.completion_tokens")
+					return usage, nil
+				}
+			}
+			return nil, apiErr
 		}
 		service.ObserveResponsesOutcome(info, &streamResp)
 		accumulator.ProcessEvent(&streamResp)
@@ -298,17 +318,13 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		if streamResp.Response != nil {
 			info.ObserveResponseModel(streamResp.Response.Model)
 		}
-		if streamResp.Type == "response.error" || streamResp.Type == "response.failed" {
+		if apiErr := helper.UpstreamResponseError(c, []byte(data)); apiErr != nil {
 			upstreamFailed = true
 			if streamResp.Response != nil {
 				failedUsage = streamResp.Response.Usage
-				if oaiErr := streamResp.Response.GetOpenAIError(); oaiErr != nil && oaiErr.Type != "" {
-					streamErr = types.WithOpenAIError(*oaiErr, http.StatusInternalServerError)
-					stopStream(sr, streamErr)
-					return
-				}
 			}
-			streamErr = types.NewOpenAIError(fmt.Errorf("responses stream error: %s", streamResp.Type), types.ErrorCodeBadResponse, http.StatusInternalServerError)
+			helper.RecordStreamResponseError(info, apiErr)
+			streamErr = apiErr
 			stopStream(sr, streamErr)
 			return
 		}
@@ -328,14 +344,14 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	})
 
 	if streamErr != nil {
-		if !upstreamFailed || state.UsageText() == "" {
+		usage := relayconvert.UsageFromResponsesUsage(failedUsage)
+		if !upstreamFailed || (state.UsageText() == "" && !service.HasBillableResponseUsage(info, usage)) {
 			return nil, streamErr
 		}
 		// The upstream failed after output reached the client: bill the
 		// delivered output (upstream usage when reported, otherwise the
 		// estimate) and send the client the same error the failed request
 		// path writes. stream_status already records the failure.
-		usage := relayconvert.UsageFromResponsesUsage(failedUsage)
 		if usage.TotalTokens == 0 {
 			usage = state.Usage()
 		}
@@ -358,12 +374,6 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			}
 		}
 		logger.LogError(c, common.LogText("responses stream failed after output was delivered, billing the delivered output: %s", streamErr.Error()))
-		streamErr.SetMessage(common.MessageWithRequestId(streamErr.Error(), c.GetString(common.RequestIdKey)))
-		if info.RelayFormat == types.RelayFormatClaude {
-			c.JSON(streamErr.StatusCode, gin.H{"type": "error", "error": streamErr.ToClaudeError(common.UpstreamAddresses(c)...)})
-		} else {
-			c.JSON(streamErr.StatusCode, gin.H{"error": streamErr.ToOpenAIError(common.UpstreamAddresses(c)...)})
-		}
 		return usage, nil
 	}
 

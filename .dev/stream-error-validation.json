@@ -1,0 +1,370 @@
+{
+  "verified_at": "2026-12-27T10:30:32.021159+00:00",
+  "branch": "20261227_stream-error-settlement",
+  "base_commit": "5a57d39db0f152da5db63aeae0d0e40e50411f24",
+  "uncommitted_changes": true,
+  "release_readiness": "verified_in_isolation_pending_commit_merge_and_deployment",
+  "binary_path": "build/dev/silvermoon-stream-error-repaired",
+  "binary_sha256": "23111e1fb50a2778dd00387642b292c3b50681d576e99989db34d6cddeca57e4",
+  "independent_retest": {
+    "status": "passed",
+    "report": ".dev/private/independent-stream-error-evaluation/修复后复测报告.md",
+    "original_inputs_and_expectations_unchanged": true,
+    "frozen_hashes_file": ".dev/private/independent-stream-error-evaluation/retest/frozen-input-sha256.json",
+    "http_sqlite_cases": [
+      {
+        "case": "native-control",
+        "client_contains_text": true,
+        "funding_state": "settled",
+        "gift_remaining": 0,
+        "http_status": 200,
+        "logged_output_tokens": 3,
+        "paid_quota_remaining": 4500,
+        "reserved_quota": 0,
+        "settled_quota": 1000,
+        "supplier_calls": 1,
+        "token_remaining": 2000
+      },
+      {
+        "case": "claude-converted-last-frame",
+        "client_contains_text": true,
+        "funding_state": "settled",
+        "gift_remaining": 0,
+        "http_status": 200,
+        "logged_output_tokens": 3,
+        "paid_quota_remaining": 4500,
+        "reserved_quota": 0,
+        "settled_quota": 1000,
+        "supplier_calls": 1,
+        "token_remaining": 2000
+      },
+      {
+        "case": "final-error-usage-precedence",
+        "client_contains_text": true,
+        "funding_state": "settled",
+        "gift_remaining": 0,
+        "http_status": 200,
+        "logged_output_tokens": 7,
+        "paid_quota_remaining": 4800,
+        "reserved_quota": 0,
+        "settled_quota": 700,
+        "supplier_calls": 1,
+        "token_remaining": 2300
+      },
+      {
+        "case": "json-message-only-usage",
+        "funding_state": "settled",
+        "gift_remaining": 0,
+        "http_status": 502,
+        "logged_output_tokens": 7,
+        "paid_quota_remaining": 4800,
+        "reserved_quota": 0,
+        "settled_quota": 700,
+        "supplier_calls": 1,
+        "token_remaining": 2300
+      },
+      {
+        "case": "json-typed-error-usage",
+        "funding_state": "settled",
+        "gift_remaining": 0,
+        "http_status": 502,
+        "logged_output_tokens": 7,
+        "paid_quota_remaining": 4800,
+        "reserved_quota": 0,
+        "settled_quota": 700,
+        "supplier_calls": 1,
+        "token_remaining": 2300
+      },
+      {
+        "case": "claude-native-error-type",
+        "funding_state": "settled",
+        "gift_remaining": 500,
+        "http_status": 502,
+        "paid_quota_remaining": 5000,
+        "reserved_quota": 0,
+        "settled_quota": 0,
+        "supplier_calls": 1,
+        "token_remaining": 3000
+      }
+    ],
+    "full_http_chain_case_count": 8,
+    "full_backend_packages_passed": 8,
+    "full_backend_log": ".dev/private/independent-stream-error-evaluation/retest/full-eight-packages.log",
+    "race_passed": true,
+    "race_log": ".dev/private/independent-stream-error-evaluation/retest/key-race.log",
+    "paid_model_calls": 0,
+    "production_accesses": 0
+  },
+  "database_matrix": {
+    "sqlite": {
+      "version": "3.50.4",
+      "passed": true,
+      "log": "build/dev/compensation-validation/controller-sqlite-20261227101747fd3fb0.log"
+    },
+    "mysql": {
+      "version": "8.4.13",
+      "passed": true,
+      "log": "build/dev/compensation-validation/controller-mysql-20261227101747fd3fb0.log"
+    },
+    "postgres": {
+      "version": "PostgreSQL 17.11 (Debian 17.11-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+      "passed": true,
+      "log": "build/dev/compensation-validation/controller-postgres-20261227101747fd3fb0.log"
+    }
+  },
+  "independent_module": {
+    "module": "relaykit",
+    "GOWORK": "off",
+    "build_passed": true,
+    "tests_passed": true,
+    "test_log": "build/dev/stream-error-repair-relaykit.log"
+  },
+  "new_paid_model_calls": 0,
+  "production_changes": 0,
+  "historical_production_charges_modified": false,
+  "initial_validation_and_failed_independent_evaluation": {
+    "verified_at": "2026-12-27T09:32:09.963458+00:00",
+    "branch": "20261227_stream-error-settlement",
+    "base_commit": "5a57d39db0f152da5db63aeae0d0e40e50411f24",
+    "uncommitted_changes": true,
+    "binary_sha256": "f2eae965410cc7b3c60d938d056dad1e13a9a37855497d057e126522228034de",
+    "backend_suite": {
+      "passed": true,
+      "log": "build/dev/stream-error-final-tests.log",
+      "packages": [
+        "relay",
+        "relay/channel/openai",
+        "relay/channel/claude",
+        "relay/channel/gemini",
+        "relay/helper",
+        "relay/common",
+        "service",
+        "controller"
+      ]
+    },
+    "race_regressions": {
+      "passed": true,
+      "logs": [
+        "build/dev/stream-error-race-final.log",
+        "build/dev/stream-error-final-localized-race.log"
+      ]
+    },
+    "localized_fallback_regressions": {
+      "passed": true,
+      "log": "build/dev/stream-error-i18n-final.log",
+      "logs": [
+        "build/dev/stream-error-i18n-final.log",
+        "build/dev/stream-error-fallback-language.log"
+      ],
+      "asserted_languages": [
+        "en",
+        "zh-CN",
+        "zh-TW"
+      ]
+    },
+    "database_matrix": {
+      "sqlite": {
+        "version": "3.50.4",
+        "passed": true,
+        "log": "build/dev/compensation-validation/controller-sqlite-20261227092440a5bfed.log"
+      },
+      "mysql": {
+        "version": "8.4.13",
+        "passed": true,
+        "log": "build/dev/compensation-validation/controller-mysql-20261227092440a5bfed.log"
+      },
+      "postgres": {
+        "version": "PostgreSQL 17.11 (Debian 17.11-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+        "passed": true,
+        "log": "build/dev/compensation-validation/controller-postgres-20261227092440a5bfed.log"
+      }
+    },
+    "full_http_chain": {
+      "passed": true,
+      "case_count": 8,
+      "paid_supplier_calls": 0,
+      "binary_sha256": "f2eae965410cc7b3c60d938d056dad1e13a9a37855497d057e126522228034de",
+      "cases": [
+        {
+          "case": "cancel_before_headers_stream",
+          "passed": true,
+          "supplier_calls": 1,
+          "silvermoon_end_reason": "inbound_context_done"
+        },
+        {
+          "case": "cancel_before_headers_json",
+          "passed": true,
+          "supplier_calls": 1,
+          "silvermoon_end_reason": "inbound_context_done"
+        },
+        {
+          "case": "cancel_during_stream",
+          "passed": true,
+          "supplier_calls": 1,
+          "silvermoon_end_reason": "client_gone"
+        },
+        {
+          "case": "cancel_after_heartbeat",
+          "passed": true,
+          "supplier_calls": 1,
+          "silvermoon_end_reason": "client_gone"
+        },
+        {
+          "case": "normal_slow_json",
+          "passed": true,
+          "supplier_calls": 1,
+          "silvermoon_end_reason": "success"
+        },
+        {
+          "case": "normal_slow_json_keepalive",
+          "passed": true,
+          "supplier_calls": 1,
+          "silvermoon_end_reason": "success"
+        },
+        {
+          "case": "normal_slow_stream",
+          "passed": true,
+          "supplier_calls": 1,
+          "silvermoon_end_reason": "success"
+        },
+        {
+          "case": "normal_heartbeat_stream",
+          "passed": true,
+          "supplier_calls": 1,
+          "silvermoon_end_reason": "success"
+        }
+      ]
+    },
+    "real_model": {
+      "external_model": "gemini-3.5-flash",
+      "request_count": 3,
+      "recorded_gate_attempts": [
+        1,
+        1,
+        1
+      ],
+      "requests": [
+        {
+          "stage": "initial native JSON and SSE verification",
+          "stream": false,
+          "http_status": 200,
+          "answer_received": true,
+          "error_received": false,
+          "silvermoon_request_id": "202612270913069404006418268d9d6naMJxVC3",
+          "recorded_input_tokens": 38,
+          "recorded_output_tokens": 24,
+          "charged_test_quota": 500,
+          "elapsed_seconds": 2.45
+        },
+        {
+          "stage": "initial native JSON and SSE verification",
+          "stream": true,
+          "http_status": 200,
+          "answer_received": true,
+          "error_received": false,
+          "silvermoon_request_id": "202612270913094969129868268d9d6s07m40IO",
+          "recorded_input_tokens": 5,
+          "recorded_output_tokens": 1,
+          "charged_test_quota": 500,
+          "elapsed_seconds": 1.544
+        },
+        {
+          "stage": "final binary SSE verification",
+          "stream": true,
+          "http_status": 200,
+          "answer_received": true,
+          "error_received": false,
+          "silvermoon_request_id": "202612270928485943950198268d9d6OunQdaB5",
+          "recorded_input_tokens": 5,
+          "recorded_output_tokens": 1,
+          "charged_test_quota": 500,
+          "elapsed_seconds": 1.732
+        }
+      ],
+      "test_quota_charged": 1500,
+      "recorded_supplier_charge": null,
+      "reference_estimate": {
+        "currency": "CNY",
+        "unit_price": "0.025",
+        "total": "0.075",
+        "reference_snapshot_date": "2026-12-14",
+        "supplier_bill_verified": false
+      },
+      "final_trace_id": "dev-real-1798363728593689158",
+      "final_gate_request_id": "5e291be7d938a97b8c9f65a9ef5fd0ba",
+      "test_fixtures_cleaned": {
+        "token_status": 2,
+        "channel_status": 2,
+        "channel_secret_cleared": true,
+        "ability_enabled": false
+      },
+      "final_stream_status": {
+        "end_reason": "done",
+        "response_status": "completed",
+        "status": "ok"
+      }
+    },
+    "existing_preview_health": {
+      "api_status": 200,
+      "compensation_page": 200
+    },
+    "production_application_changes": 0,
+    "production_financial_changes": 0,
+    "limitations": [
+      "Real model tests used a published development model; no deliberate rate-limit flooding or customer-request replay",
+      "Supplier billing could not be verified from available Gate records; reference estimate is not an actual supplier debit",
+      "No blanket free-billing rule for missing terminals, cancellation or ambiguous WebSocket control errors"
+    ],
+    "temporary_test_containers_remaining": [],
+    "release_readiness": "blocked_by_independent_evaluation",
+    "independent_evaluation": {
+      "status": "failed",
+      "report": ".dev/private/independent-stream-error-evaluation/评测报告.md",
+      "paid_model_calls": 0,
+      "production_connections": 0,
+      "business_source_modified": false,
+      "findings": [
+        {
+          "priority": "P1",
+          "issue": "Pending final content not flushed for OpenAI-to-Claude/Gemini after upstream error",
+          "handler_simulation_protocols": [
+            "Claude",
+            "Gemini"
+          ],
+          "http_ledger_protocol": "Claude",
+          "ledger_result": {
+            "client_received_content": false,
+            "settled_test_quota": 1000,
+            "gift_test_quota_spent": 500,
+            "paid_test_quota_spent": 500
+          }
+        },
+        {
+          "priority": "P1",
+          "issue": "Earlier usage overwrites the newer error-frame cumulative usage",
+          "expected_output_tokens": 7,
+          "recorded_output_tokens": 1,
+          "expected_test_quota": 700,
+          "settled_test_quota": 100
+        },
+        {
+          "priority": "P2",
+          "issue": "Native Claude error type loses overloaded_error and is serialized as <nil>"
+        },
+        {
+          "priority": "P2",
+          "issue": "JSON message-only error detection drops simultaneously reported usage; typed-error usage omission also exists in baseline"
+        }
+      ],
+      "existing_control_regressions_passed": true,
+      "existing_http_chain_cases_passed": 8,
+      "new_findings_fixed": false
+    }
+  },
+  "limitations": [
+    "The repaired candidate was verified with isolated mock suppliers and real SQLite/MySQL/PostgreSQL databases; no additional paid model call was made",
+    "No real phone, production Nginx/Cloudflare, or external supplier bill verification in this repair round",
+    "The earlier 3.77-second initial client cancellation remains outside this fix"
+  ],
+  "record_scope": "Validation snapshot captured before Git submission; commit/deployment status fields describe the state at verification time."
+}

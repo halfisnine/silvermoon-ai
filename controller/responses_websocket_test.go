@@ -423,6 +423,21 @@ func newResponsesWSBillingTestWithWallet(t *testing.T, paidQuota, giftQuota int6
 		c.Set(common.RequestIdKey, "responses-http-billing")
 		Relay(c, types.RelayFormatOpenAIResponses)
 	})
+	engine.POST("/v1/chat/completions", middleware.TokenAuth(), middleware.Distribute(), func(c *gin.Context) {
+		defer func() { fixture.httpDone <- struct{}{} }()
+		c.Set(common.RequestIdKey, "protocol-error-accounting")
+		Relay(c, types.RelayFormatOpenAI)
+	})
+	engine.POST("/v1/messages", middleware.TokenAuth(), middleware.Distribute(), func(c *gin.Context) {
+		defer func() { fixture.httpDone <- struct{}{} }()
+		c.Set(common.RequestIdKey, "protocol-error-accounting")
+		Relay(c, types.RelayFormatClaude)
+	})
+	engine.POST("/v1beta/models/*path", middleware.TokenAuth(), middleware.Distribute(), func(c *gin.Context) {
+		defer func() { fixture.httpDone <- struct{}{} }()
+		c.Set(common.RequestIdKey, "protocol-error-accounting")
+		Relay(c, types.RelayFormatGemini)
+	})
 	gateway := httptest.NewServer(engine)
 	fixture.gatewayURL = gateway.URL
 	t.Cleanup(gateway.Close)
@@ -964,7 +979,13 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 						assert.JSONEq(t, expected, string(actual), "upstream frames must be delivered once and unchanged")
 					}
 				}
+				// Explicit failures with no generated output or actual usage release
+				// the reservation even for per-request prices, on both transports.
+				refunded := tc.name == "failed-null-fixed" || tc.name == "failed-missing-fixed" || tc.name == "error-after-created" || tc.name == "business-error-after-created"
 				quotas := []int{1000}
+				if refunded {
+					quotas = nil
+				}
 				require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","event_id":"limited","stream_id":"planner","model":"ws-billing","input":"next"}`)))
 				limited := readResponsesWSTestEvent(t, fixture.client)
 				if tc.failed {
@@ -984,7 +1005,7 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 				var other map[string]any
 				require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
 				stream := other["stream_status"].(map[string]any)
-				if tc.failed {
+				if tc.failed && !refunded {
 					assert.Equal(t, "error", stream["status"])
 					assert.Equal(t, "failed", stream["response_status"])
 				} else {
@@ -997,6 +1018,9 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 				}
 				assert.NotContains(t, logs[0].Other, "sensitive upstream detail")
 				expectedRequests := int64(len(quotas))
+				if refunded {
+					expectedRequests++
+				}
 				if tc.ignored {
 					expectedRequests--
 				}
@@ -1372,7 +1396,11 @@ func TestResponsesWebSocketIgnoresLateErrorForPreviousResponse(t *testing.T) {
 			require.Equal(t, "response.created", created["type"], "the late error must not reach the client or end the request: %v", created)
 			assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 			fixture.closeAndWait(t)
-			assertResponsesWSAccounting(t, fixture, []int{1000, 1000})
+			expected := []int{1000, 1000}
+			if tc.firstTerminalType == "error" {
+				expected = []int{1000}
+			}
+			assertResponsesWSAccounting(t, fixture, expected)
 		})
 	}
 }
@@ -1802,6 +1830,129 @@ func TestResponsesWSMarketingPrewarmKeepsExecutionEvidence(t *testing.T) {
 				wantCalls = 2
 			}
 			assert.Equal(t, wantCalls, received.Load())
+		})
+	}
+}
+
+// Real HTTP entry point, original paid/gift sources, and a fixed request price:
+// explicit provider errors must never be turned into a successful fixed charge.
+func TestUpstreamProtocolFailureAccounting(t *testing.T) {
+	for _, tc := range []struct {
+		name, body                    string
+		stream                        bool
+		status, charge                int
+		endpoint, payload, expression string
+		content                       bool
+		output                        int
+	}{
+		{name: "error-only", body: `: PING\n\ndata: {"error":{"code":"model_unavailable","type":"server_error","message":"fixture failure"}}\n\n`, stream: true, status: 200},
+		{name: "partial-then-error", body: `data: {"choices":[{"index":0,"delta":{"content":"hello"}}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}\n\ndata: {"error":{"message":"fixture failure"}}\n\n`, stream: true, status: 200, charge: 1000, content: true, output: 2},
+		{name: "json-200-error", body: `{"error":{"message":"fixture failure"}}`, status: 200},
+		{name: "http-429", body: `{"error":{"type":"rate_limit_error","message":"fixture failure"}}`, status: 429},
+		{name: "claude-converted-partial", body: `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"hello"}}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}\n\ndata: {"error":{"message":"fixture failure"}}\n\n`, stream: true, status: 200, charge: 1000, content: true, output: 3, endpoint: "/v1/messages"},
+		{name: "claude-converted-no-usage", body: `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"hello"}}]}\n\ndata: {"error":{"message":"fixture failure"}}\n\n`, stream: true, status: 200, charge: 1000, content: true, output: -1, endpoint: "/v1/messages"},
+		{name: "gemini-converted-partial", body: `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"hello"}}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}\n\ndata: {"error":{"message":"fixture failure"}}\n\n`, stream: true, status: 200, charge: 1000, content: true, output: 3, endpoint: "/v1beta/models/ws-billing:streamGenerateContent?alt=sse", payload: `{"contents":[{"role":"user","parts":[{"text":"tiny fixture"}]}],"generationConfig":{"maxOutputTokens":8}}`},
+		{name: "final-error-usage", body: `data: {"choices":[{"index":0,"delta":{"content":"hello"}}],"usage":{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}\n\ndata: {"error":{"message":"fixture failure"},"usage":{"prompt_tokens":5,"completion_tokens":7,"total_tokens":12}}\n\n`, stream: true, status: 200, charge: 700, content: true, output: 7, expression: `tier("output",c * 200)`},
+		{name: "json-error-usage", body: `{"error":{"message":"fixture failure"},"usage":{"prompt_tokens":5,"completion_tokens":7,"total_tokens":12}}`, status: 200, charge: 700, output: 7, expression: `tier("output",c * 200)`},
+		{name: "json-typed-error-usage", body: `{"error":{"type":"server_error","message":"fixture failure"},"usage":{"prompt_tokens":5,"completion_tokens":7,"total_tokens":12}}`, status: 200, charge: 700, output: 7, expression: `tier("output",c * 200)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expression := tc.expression
+			if expression == "" {
+				expression = `tier("request", fixed(0.002))`
+			}
+			fixture := newResponsesWSBillingTestWithWallet(t, 5000, 500, expression, func(*websocket.Conn, *http.Request) {})
+			query := "SELECT VERSION()"
+			if common.MainDatabaseType() == common.DatabaseTypeSQLite {
+				query = "SELECT sqlite_version()"
+			}
+			var engineVersion string
+			require.NoError(t, model.DB.Raw(query).Scan(&engineVersion).Error)
+			t.Logf("Accounting engine %s: %s", common.MainDatabaseType(), engineVersion)
+
+			var calls atomic.Int32
+			fixture.httpUpstream = func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				contentType := "application/json"
+				if tc.stream {
+					contentType = "text/event-stream"
+				}
+				w.Header().Set("Content-Type", contentType)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, strings.ReplaceAll(tc.body, `\n`, "\n"))
+			}
+			oldRetry := common.RetryTimes
+			common.RetryTimes = 0
+			t.Cleanup(func() { common.RetryTimes = oldRetry })
+			payload := tc.payload
+			if payload == "" {
+				payload = fmt.Sprintf(`{"model":"ws-billing","messages":[{"role":"user","content":"tiny fixture"}],"stream":%t,"max_tokens":8}`, tc.stream)
+			}
+			endpoint := tc.endpoint
+			if endpoint == "" {
+				endpoint = "/v1/chat/completions"
+			}
+			request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+endpoint, strings.NewReader(payload))
+			require.NoError(t, err)
+			request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+			request.Header.Set("Content-Type", "application/json")
+			response, err := (&http.Client{Timeout: 3 * time.Second}).Do(request)
+			require.NoError(t, err)
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			select {
+			case <-fixture.httpDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("relay did not finish")
+			}
+			assert.EqualValues(t, 1, calls.Load())
+			assert.Contains(t, string(body), "fixture failure")
+			if !tc.stream {
+				assert.GreaterOrEqual(t, response.StatusCode, 400)
+			}
+			assert.NotContains(t, string(body), `"finish_reason":"stop"`)
+			assert.Equal(t, 1, strings.Count(string(body), `"error":`))
+			if tc.content {
+				assert.Contains(t, string(body), "hello")
+			}
+			if tc.charge == 0 {
+				assert.NotContains(t, string(body), "\"usage\"")
+			}
+			var token model.Token
+			require.NoError(t, model.DB.First(&token, fixture.token.Id).Error)
+			assert.Equal(t, 3000-tc.charge, token.RemainQuota)
+			var gift model.MarketingGift
+			require.NoError(t, model.DB.First(&gift, fixture.gift.ID).Error)
+			assert.Zero(t, gift.ReservedQuota)
+			assert.EqualValues(t, max(500-tc.charge, 0), gift.RemainingQuota)
+			var user model.User
+			require.NoError(t, model.DB.First(&user, fixture.user.Id).Error)
+			assert.Equal(t, 5000-max(tc.charge-500, 0), user.Quota)
+			var funding model.MarketingFunding
+			require.NoError(t, model.DB.First(&funding, "user_id = ?", user.Id).Error)
+			assert.Equal(t, "settled", funding.State)
+			assert.Zero(t, funding.ReservedQuota)
+			assert.EqualValues(t, tc.charge, funding.SettledQuota)
+			var logs []model.Log
+			require.NoError(t, model.LOG_DB.Where("token_id = ? AND type = ?", token.Id, model.LogTypeConsume).Find(&logs).Error)
+			if tc.charge == 0 {
+				assert.Empty(t, logs)
+			} else {
+				require.Len(t, logs, 1)
+				if tc.output >= 0 {
+					assert.Equal(t, tc.output, logs[0].CompletionTokens)
+				} else {
+					assert.Greater(t, logs[0].CompletionTokens, 0)
+				}
+				assert.Equal(t, tc.charge, logs[0].Quota)
+				var other map[string]any
+				require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
+				if tc.stream {
+					assert.Equal(t, "error", other["stream_status"].(map[string]any)["status"])
+				}
+			}
+			fixture.closeAndWait(t)
 		})
 	}
 }

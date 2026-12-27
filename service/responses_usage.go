@@ -192,3 +192,19 @@ func CompleteTokenUsageEvidence(raw []byte) bool {
 	}
 	return false
 }
+
+// HasBillableResponseUsage requires observed usage or an executed tool; declared
+// tools and an accepted request alone do not justify charging a failed response.
+func HasBillableResponseUsage(info *relaycommon.RelayInfo, usage *dto.Usage) bool {
+	if usage != nil && (usage.TotalTokens > 0 || usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.InputTokens > 0 || usage.OutputTokens > 0) {
+		return true
+	}
+	if info != nil && info.ResponsesUsageInfo != nil {
+		for _, tool := range info.ResponsesUsageInfo.BuiltInTools {
+			if tool != nil && tool.CallCount > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}

@@ -481,6 +481,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 							info.StreamStatus.MarkFailed(code, rejection.Error.Type, rejection.Status)
 						}
 						accumulator.Observe(&event.ResponsesStreamResponse, incoming.body)
+						if apiErr := helper.UpstreamResponseError(c, incoming.body); apiErr != nil && !ambiguous {
+							helper.RecordStreamResponseError(info, apiErr)
+						}
 						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 						s.rememberResponse(responseID)
 						state.terminal = &incoming
@@ -528,6 +531,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 					generated = true
 				}
 				accumulator.Observe(&event.ResponsesStreamResponse, incoming.body)
+				if apiErr := helper.UpstreamResponseError(c, incoming.body); apiErr != nil {
+					helper.RecordStreamResponseError(info, apiErr)
+				}
 				if prewarm {
 					usage := ojson.GetBytes(incoming.body, "response.usage")
 					if usage.Type != ojson.Null && !responsesWSZeroUsage(usage) {
