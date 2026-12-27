@@ -56,15 +56,18 @@
 
 2026-12-25 用户补充确认：**首期以输出 token 不超过管理员配置阈值作为自动补偿条件，不额外要求响应内容证据。** 仍要求最终扣费已确定、有尚未退回的费用，并满足时间和笔数规则。此为经营补偿条件，不宣称低 token 必然证明实际没有内容。
 
-下列事实用于界定支持范围和避免把未知当作零，不额外添加用户未选择的“必须检查正文为空”门槛：
+2026-12-27 用户进一步明确：以 Silvermoon 原使用日志中已经记录的输出 token 为准，不再额外要求“上游用量已确认”“输出数量已确认”或本功能新增的文本标记。日志中的估算低输出也参与阈值判断；这是一项经营补偿政策，不把估算 0 宣称为上游实际没有输出。没有原消费投影、原最终扣费或资金来源时仍不猜测金额、不凭空创建日志。
 
-- 0／1 token 是线索，不能把缺失或未知用量当成真实零输出。
-- HTTP 成功、流正常结束、上游存在响应结构，不证明里面一定有正文。
-- 没有文本可能存在有效工具调用、图片、音频等输出，不能直接认定为空回。
-- 对首期已明确支持的普通文本请求，只消耗思考、已有部分回答或存在拒绝等响应现象，不额外改变已确认的 token 阈值补偿条件；特殊协议或计费类型仍需先明确支持范围，不能将未知数量当成零。
-- 客户端显示空白、上游有内容、网关实际转发内容，是不同层面的事实；截图或单个状态字段不能替代关联核对。
+新增 **“允许补偿标记为 client_gone 的请求”** 开关（`compensate_client_gone`）：
 
-正式开发前应列出支持的协议与请求类型、真实输出用量的来源及无依据时的处理。不得把缺失用量默认成 0；非文本等尚未明确的计费类型不因无文本 token 而自动退费，不为此新建“异常处理”业务页面。
+- 默认关闭，历史规则 JSON 缺少此字段时也按关闭处理。
+- 关闭时，仅额外排除已被标记为 client_gone 的请求；非 client_gone 请求继续按原条件判断。
+- 开启时，client_gone 请求仍须满足输出 token 阈值、开始时间、最近天数、笔数、最终净扣费及未补偿等条件，不能因开关开启直接获得补偿。
+- 阈值可以设为 0、1 或其他允许值；阈值 1 包含记录输出 0 和 1，不能把示例 0 固化为唯一条件。
+- 同时识别原主库消费投影的 stream_status.end_reason 和资金结算证据的 stream_outcome.EndReason／end_reason。只按记录中的明确标记判断，不根据客户端型号或推测替用户新增标记。
+- 用户候选、后台试算、确认预览与最终写事务使用同一规则。开关变化使旧确认失效；管理员手动补偿独立，不受此自助开关限制，但同请求不得重复补偿。
+
+客户端显示空白、上游有内容、网关实际转发内容仍是不同层面的事实。故障根因排查不改变上述补偿口径，不为此新建“异常处理”业务页面。
 
 ### 3.2 时间范围
 
@@ -371,8 +374,8 @@ SQLite 的兼容验证不表示多台服务可各用一份本地 SQLite 文件�
 
 | 事项 | 首期实现 |
 | --- | --- |
-| 自动支持范围 | 既有营销钱包资金链中的普通 OpenAI Chat、Claude Messages、Gemini、OpenAI Responses 文本请求；服务器明确记录文本类型、用量已确认且实际 usage 报文存在有效非负整数的输出数量字段；缺输出字段不通过结构体默认零值推定。实时、订阅、异步任务、图片／音频输出以及缺类型或缺用量依据的历史请求不自动补偿 |
-| 内容判定 | 只对上述支持范围比较原记录输出 token 与阈值，不额外要求正文为空；已知低输出但有工具调用、思考、部分文本或拒绝不另设正文门槛 |
+| 自动支持范围 | **2026-12-27 更正并实现：**以原使用日志记录的输出 token 与可配置阈值比较；移除估算用量、用量确认、新文本／输出标记等额外门槛。client_gone 作为独立附加开关控制，默认关闭，开启仍需满足其他条件。原最终扣费及来源依据必须完整；实时、订阅等未接入本资金链的路径不得虚构账务或直接加余额 |
+| 内容判定 | 不额外要求客户端或响应正文证据。阈值 1 包含记录输出 0 和 1；客户端没看到内容但日志输出超过阈值，不属于该阈值范围。缺少完整原使用投影不猜测输出，不以当前价格重新解释旧金额 |
 | 数据依据 | 原资金请求、逐来源 debit 与主库同事务保留的最新使用投影；查询不依赖独立日志库可用，也不依赖响应正文采集 |
 | 历史手动 | 有完整最终扣费、原来源及主库原请求投影时，管理员可不受自助阈值／时间限制补偿；缺资金来源或期限依据不猜测、不转付费余额 |
 | 初始参数 | 迁移后自助默认关闭。最近 7 天、阈值 0、其余模型上限草稿 5 仅为可编辑表单初值，开始时间初始化为首次创建配置时的服务端时间。首次规则页全选当前模型，且“其余模型不限笔数”默认开启；管理员预览并保存启用后才适用，不能把表单初值视为已批准历史发钱范围 |
@@ -386,7 +389,7 @@ SQLite 的兼容验证不表示多台服务可各用一份本地 SQLite 文件�
 | 提交后恢复 | 原操作完整输入及成功结果一起落库。相同输入重试返回原结果；操作标识内容冲突拒绝并保留核对入口。数据库提交结果不确定时，页面保留原操作，只查询或原样重试；“暂时未查到”不能断言原请求未在执行 |
 | 独立日志库 | 原消费日志不改成零、原来源不重写；新增补偿的权威事实及赠金均在主库，不声称跨主库／日志库事务。付费净消费直接读取主库账本 |
 
-赠金补发完全按第 6.1.1 节：逐原来源创建新补偿赠金，秒级恢复消耗时剩余有效期；永久仍永久；保留原到期方式下已过期部分单列为过期金额。首期不放宽历史依据缺失情况，也不修改原赠金其他剩余金额及有效期。
+赠金补发完全按第 6.1.1 节：逐原来源创建新补偿赠金，秒级恢复消耗时剩余有效期；永久仍永久；保留原到期方式下已过期部分单列为过期金额。不猜测缺失的历史资金来源或赠金期限，也不修改原赠金其他剩余金额及有效期；仅缺少新增文本／用量确认标记不等于缺少原账务依据，按 2026-12-27 更正口径处理。
 
 ## 11. 验收清单
 
@@ -585,3 +588,98 @@ DEV_IMAGE_SOURCE=official .dev/run bun run build
 ### 12.10 用户记录隐藏用户 ID 和补偿方式（2026-12-26）
 
 记录表显式接收所在页面的管理员标志；用户侧隐藏用户 ID 及补偿方式，后台继续保留，原请求展开／复制、三列金额与两种来源的补偿记录均保留。修改前复现 2 项失败，修改后模块 **35 项测试通过**，覆盖用户／管理员两侧及自助／手动两种来源；类型、lint、格式、前端与 Go 内嵌构建通过。Playwright 实际登录既有普通测试账号，验证真实记录无用户 ID／方式列、完整请求 ID 的展开及剪贴板复制、390px 无页面溢出；没有补偿写请求。管理员保留字段由实际组件与列表接口 mock 回归验证，本轮未另行登录管理员。已备份旧程序并更新开发预览，页面 HTTP 200，运行 SHA256 为 `0f7102313ae48362769c2bd8033894ee5e17910fb34c304855529d9e79318508`，未推送或部署生产。命令沿用第 12.3 节，构建输出为 `/artifacts/compensation-self-records-new-api`，浏览器脚本为 `build/dev/compensation-self-records-browser.cjs` 并沿用前述 LD_LIBRARY_PATH；日志和验证汇总为 `build/dev/compensation-self-records-*`，汇总文件为 `build/dev/compensation-self-records-verification.json`。
+
+### 12.11 补偿列表和规则试算查询性能（2026-12-26）
+
+用户报告线上管理员试算和用户可领取列表长时间等待。既有访问日志中，可领取列表曾耗时 107 秒，管理员请求列表约 125 秒；请求结束后未捕获到当时的完整数据库阻塞链。代码及隔离副本复现表明，原读取流程会锁住规则单例直到扫描结束，其他读取和发放也需等待同一行；扫描还逐笔读取用户、扣款、赠金等依据，试算又按用户重复扫描。副本旧版列表在 6 秒上限取消前已执行 13,023 条 SQL，期间另一规则读取因锁等待失败。
+
+本轮将展示和试算使用的事务改为只读一致性快照，读取不再申请发放锁；资金发放和规则保存仍使用原写事务、锁及最终重验。候选请求先在 SQL 层排除非最终扣费、无有效扣费、已补偿和时间范围外记录，再按每批 500 笔集中读取账务依据。试算改为一次全局批量扫描，并按每用户、原请求北京时间发生日分别核对共享名额。批次事实仅存于本次事务，不在实例间或请求间缓存。
+
+补偿金额、付费／赠金来源、赠金有效期、手动补偿独立名额和同请求唯一补偿规则保持原有语义；预览只读事务显式拒绝发放和规则保存。没有修改模型标签、表结构、索引或前端。本轮也没有放宽历史数据资格：缺少 `compensation_text`、`usage_confirmed` 或 `compensation_output_known` 等既有自动判定依据的请求，仍不能自动领取；查询返回空与查询慢需要分别判断。
+
+验证使用已授权的本地生产备份副本和临时测试数据库，未重新导出、重启、写入或压测生产。生产副本保留原只读库，性能检查连接独立工作库，并由 PostgreSQL 只读事务执行。副本约有 3 万笔 funding，自动查询因历史依据不足返回 0 笔；手动列表核对后符合条件 18,599 笔。这些结果不代表有大量可自动领取请求时的性能上限。
+
+| 本地副本查询 | 耗时 | SQL 条数 |
+| --- | ---: | ---: |
+| admin 账号自己的可领取列表 | 37 毫秒 | 4 |
+| 试算当前条件 | 453 毫秒 | 22 |
+| 手动补偿请求列表及准确汇总 | 3,237 毫秒 | 346 |
+| 补偿记录列表（副本无补偿记录） | 2 毫秒 | 3 |
+| 单笔手动补偿预览 | 8 毫秒 | 13 |
+
+上述为本轮单次测量，PostgreSQL 限制 1 CPU／1.5 GiB，探针限制 1 CPU，不能直接作为线上响应时间承诺。手动列表仍须核对全部匹配请求才能给出准确总数及金额，并非只在 SQL 中读取一页 20 笔；补偿记录大量积累后的检索性能不在本轮副本测量覆盖范围。
+
+实际串行执行命令：
+
+```sh
+DEV_IMAGE_SOURCE=official .dev/run go fmt ./model ./controller
+python3 .dev/compensation-validation.py build --package model
+python3 .dev/compensation-validation.py run --package model
+python3 .dev/compensation-validation.py build --package controller
+python3 .dev/compensation-validation.py run --package controller
+DEV_IMAGE_SOURCE=official .dev/run go build -o /artifacts/compensation-production-copy-optimized /artifacts/compensation-production-copy.go
+DEV_IMAGE_SOURCE=official .dev/run go build -trimpath -ldflags '-s -w -X github.com/QuantumNous/new-api/common.Version=v1.0.0-rc.49-dev.compensation-query' -o /artifacts/compensation-query-preview-new-api .
+git diff --check
+```
+
+真实 SQLite **3.50.4**、MySQL **8.4.13**、PostgreSQL **17.11** 的模型持久化和 HTTP 补偿矩阵全部通过，无跳过。原有测试覆盖付费／赠金、限次、原始来源不一致、事务回滚和独立进程幂等；新增回归覆盖批量查询、持有发放规则锁时仍可读取、只读快照不得发钱。既有账户可见范围回归也通过；本轮没有修改登录、会话或身份协议。测试 fixture 同时执行新库及代表性升级库重复迁移。日志分别为 `build/dev/compensation-validation/model-{sqlite,mysql,postgres}-2026122615031700158c.log` 和 `controller-{sqlite,mysql,postgres}-20261226150412ee451c.log`。
+
+本地生产副本预览已更新为 `v1.0.0-rc.49-dev.compensation-query`，保留原私有配置及数据，仅重启本任务的预览应用；没有重启副本数据库或其他项目。虚拟机入口 `http://127.0.0.1:43100/compensation`，客户端通过现有预览转发访问；健康接口与页面验证见 `build/dev/compensation-query-preview-verification.json`，性能结果见 `build/dev/compensation-query-copy-results.json`。没有提交、推送或部署本轮修复到生产。
+
+### 12.12 按日志输出筛选、client_gone 开关及取消传播修复（2026-12-27）
+
+用户明确要求修复并由运维 agent 后续部署。最终口径是**可配置 token 阈值**，不是固定 0；client_gone 开关仅作为符合其他条件请求的附加条件，默认关闭。旧规则 JSON 缺字段按 false；管理员手动补偿不受此自助开关限制。已移除旧代码对文本标记、用量确认、输出数量确认及用量未知的额外限制，仍核对原主库使用投影、最终净扣费、来源分摊、赠金属性、唯一补偿及发生日名额。
+
+开关由现有后台规则表单中的 Switch／Field／FieldDescription 展示，七语言新增两键；预览／保存包含该值，修改后原试算失效。旧规则缺字段时先规范化为 schema 默认字段顺序，避免表单与 Zod 提交对象键顺序不同而把成功试算错误判为失效。新字段进入原规则快照和确认指纹，最终写事务再次核对；开关关闭后不能使用此前允许领取时的旧确认发钱。没有新增表、列、索引或改写历史用量。
+
+普通 JSON／表单请求已绑定入站 context，等待响应头时取消会及时中止上游 HTTP 调用。取消产生的传输错误不重试，沿用现有跳过重试规则避免自动禁用渠道。生成中上游读取先收到 context cancellation 时，扫描器保留 client_gone 分类。异步任务的既有脱离客户端生命周期逻辑不变。**最初 3.77 秒取消的触发者仍未知，不能把传播修复宣称为已解释或修复所有空回。**
+
+实际验证结果：
+
+| 检查 | 结果 |
+| --- | --- |
+| 修改前回归 | 旧筛选仅返回 1 笔，而已确认的新口径应返回 4 笔；新增 UI 开关测试也先因无控件失败。旧取消传播的隔离 HTTP 探针已复现等待持续 |
+| 模型三库 | SQLite 3.50.4／MySQL 8.4.13／PostgreSQL 17.11 全通过；历史用量、开关两种来源标记、阈值、旧规则、旧确认拒绝、手动独立、混合来源和重试幂等均覆盖；日志 `model-{sqlite,mysql,postgres}-202612261706089065fb.log` |
+| HTTP 三库 | 现有补偿 HTTP 契约矩阵全部通过；日志 `controller-{sqlite,mysql,postgres}-202612261712189045b4.log` |
+| 账务生命周期三库 | 既有 TestMarketingBillingSessionLifecycle 全部通过，覆盖预扣／失败退还／重试／结算／中断等分支；日志 `service-{sqlite,mysql,postgres}-202612261712414ddddf.log`。这些为独立账务回归，不冒充所有场景都通过完整生产 HTTP 链路调用 |
+| 实际 HTTP 转发 | 等待响应头时流式、非流式、表单取消；生成中取消及上游停止、client_gone 分类；正常慢响应与心跳；相关 controller／scanner 回归通过。`cancellation-transport-tests.log` |
+| 并发检测 | CGO_ENABLED=1 的实际取消与 keepalive 交接 `-race` 回归通过，`cancellation-race-tests.log` |
+| 前端 | 补偿模块 36 项测试、1,550 文件类型检查、4 个涉及文件 lint、11 个文件格式检查、七语言键及生产构建通过 |
+| 浏览器 | 实际 CompensationRules 组件、模拟 API，390／1440 宽度检查；默认关闭、键盘开启、旧试算失效、保存开关且阈值仍为 1 均通过。没有真实规则保存或领取请求 |
+| 程序构建和预览 | 最终前端与 Go 内嵌构建通过，隔离生产副本预览更新为 `v1.0.0-rc.49-dev.compensation-client-gone`；健康接口和页面 200，私有环境配置保留 |
+
+串行执行的主要命令：
+
+```sh
+python3 .dev/compensation-validation.py build --package model
+python3 .dev/compensation-validation.py run --package model
+python3 .dev/compensation-validation.py build --package controller
+python3 .dev/compensation-validation.py run --package controller
+python3 .dev/compensation-validation.py build --package service
+python3 .dev/compensation-validation.py run --package service
+DEV_IMAGE_SOURCE=official .dev/run go test -p 1 ./relay/channel ./relay/helper ./controller -run 'TestOrdinary|TestNewTaskAPIRequestInheritsClientCancellation|TestStreamScanner|TestRelayKeepAlive|TestStreamKeepAlive|TestRelayStreamError' -count=1 -timeout=120s
+CGO_ENABLED=1 DEV_IMAGE_SOURCE=official .dev/run go test -race -p 1 ./relay/channel ./relay/helper -run 'TestOrdinaryAPIRequest|TestStreamScannerHandler_ClientCancelAbortsUpstreamAndReturns|TestStreamScannerHandler_RequestKeepAliveHandoff' -count=1 -timeout=120s
+DEV_IMAGE_SOURCE=official .dev/run bun run test src/features/compensation
+DEV_IMAGE_SOURCE=official .dev/run bun run typecheck
+CUSTOM_VERSION=v1.0.0-rc.49-dev.compensation-client-gone DEV_IMAGE_SOURCE=official .dev/run bun run build
+DEV_IMAGE_SOURCE=official .dev/run go build -trimpath -ldflags '-s -w -X github.com/QuantumNous/new-api/common.Version=v1.0.0-rc.49-dev.compensation-client-gone' -o /artifacts/compensation-client-gone-preview-new-api .
+git diff --check
+```
+
+在生产备份工作副本中使用 PostgreSQL 强制只读事务比较开关，没有保存规则或发钱：当前阈值 1、其余模型不限时，admin 自己候选关闭为 **131 笔**、开启为 **384 笔**；用户示例 funding 26833 仅开启后入选。全站试算分别 **316／826 笔**。用户查询约 **0.54～0.57 秒**，试算约 **3.03～3.17 秒**，手动列表约 **3.80 秒**；单次本地限资源测量不构成线上性能承诺。与前节空结果耗时不可直接类比，因为本轮实际核对并返回了历史低输出候选。
+
+模型／HTTP／账务矩阵原始日志在 `build/dev/compensation-validation/`，其他验证以 `build/dev/compensation-client-gone-*` 和 `cancellation-*` 命名。浏览器为 `compensation-client-gone-browser.json`，只读副本结果为 `compensation-client-gone-copy-results.json`，预览验证为 `compensation-client-gone-preview-verification.json`。
+
+运维交接采用[空回补偿与请求取消修复部署文档](request-cancellation/production-rollout.md)，包含现网配置、Nginx 合并片段、Gate 无须升级、Silvermoon 诊断预算、应用平滑发布、混合版本补偿接口隔离及回退要求。最终提交与镜像摘要须在真实发布后填入，当前没有提交、推送、发布镜像或部署生产。格式化工具额外产生的无关文件改动已撤回，最终构建基于仅包含本轮文件的源码。
+
+### 12.13 用户确认页简化与开关翻译修正（2026-12-27）
+
+按用户截图调整用户侧确认与到账回执：保留可用总额、付费余额及赠金金额拆分，删除赠金有效期分组／逐秒有效时长；仍保留过期且不可使用金额的必要提示。逐笔明细默认折叠，展开后在有高度限制的区域显示模型和金额，长模型名截断，完整模型名称保留在 title；请求编号复用请求表既有 RequestIDCell／MaskedValueDisplay／CopyButton，缩略展示并支持查看完整值、键盘关闭和复制。管理员 SourceDetails 的赠金有效期、原扣费来源等核对内容保留。
+
+后台开关显示“允许补偿连接中断的请求”，说明仍明确对应 client_gone 标记及其他领取条件。原新增翻译错误地位于语言文件根层，未进入 translation 命名空间，导致中文页面退回英文；本次通过技能要求的 add-missing-keys.mjs 与 i18n:sync 修正七种语言，并将同类请求诊断提示移入正确命名空间。补上真实中文资源加载及切换英文的组件回归，不再只依赖空英文回退测试。
+
+三个新回归先在旧界面复现失败，修改后补偿模块 38 项通过；1,550 文件类型检查和 8 个涉及文件 lint 通过。浏览器使用实际确认／规则组件、真实中文资源及 115 笔合成请求，在 390／1440 宽度检查无页面横向溢出、缩略 ID、完整值复制、键盘查看与焦点恢复、确认按钮可见，以及开关中文文案；API 请求与补偿发放均为 0。缓存浏览器依赖及中文字库复用本机资源，没有安装全局组件。
+
+主要命令为 `DEV_IMAGE_SOURCE=official .dev/run bun run test src/features/compensation`、`DEV_IMAGE_SOURCE=official .dev/run bun run typecheck`、针对上述 8 文件的 oxlint 与保留版权头格式化检查、`DEV_IMAGE_SOURCE=official .dev/run bun run i18n:sync`，随后生产前端与 Go 内嵌构建。浏览器使用缓存镜像 `prismgate:browser-tools-fonts`、无网络临时容器运行 `build/dev/compensation-polish-browser.cjs`；汇总为 `build/dev/compensation-polish-browser.json`，截图为 `compensation-polish-{mobile,desktop}.png` 及 `compensation-polish-rules-{mobile,desktop}.png`。
+
+本轮不改变补偿金额计算、领取条件或赠金补发规则。开发预览更新与本次源码提交记录以最终验证汇总和 Git 历史为准；生产镜像仍在用户合并后由 CI 构建，生产部署交由运维执行，不能把本地构建或预览更新视为已经上线。

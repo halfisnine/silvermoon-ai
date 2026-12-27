@@ -25,7 +25,7 @@ import { z } from 'zod'
 
 import { DateTimePicker } from '@/components/datetime-picker'
 import { Button } from '@/components/ui/button'
-import { Field, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
@@ -45,6 +45,7 @@ const ruleSchema = z
     starts_at: integer,
     recent_days: integer.min(1),
     output_token_max: integer,
+    compensate_client_gone: z.boolean(),
     unlimited_models: z.array(z.string()),
     remaining_unlimited: z.boolean(),
     remaining_limit: integer,
@@ -71,7 +72,10 @@ export function CompensationRules(props: { rule: Rule; models: string[] }) {
   )
   const form = useForm<Rule>({
     resolver: zodResolver(schema),
-    defaultValues: props.rule,
+    defaultValues: ruleSchema.parse({
+      ...props.rule,
+      compensate_client_gone: props.rule.compensate_client_gone ?? false,
+    }),
   })
   const values = form.watch()
   const [preview, setPreview] = useState<{
@@ -210,6 +214,28 @@ export function CompensationRules(props: { rule: Rule; models: string[] }) {
               'Timed gifts are restored separately from the first successful credit time. Permanent gifts remain permanent.'
             )}
           </p>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor='compensation-client-gone'>
+            {t('Allow compensation for interrupted requests')}
+          </FieldLabel>
+          <Controller
+            name='compensate_client_gone'
+            control={form.control}
+            render={({ field }) => (
+              <Switch
+                id='compensation-client-gone'
+                aria-describedby='compensation-client-gone-description'
+                checked={field.value}
+                onCheckedChange={field.onChange}
+              />
+            )}
+          />
+          <FieldDescription id='compensation-client-gone-description'>
+            {t(
+              'Requests marked client_gone must still meet output token, time and request limit conditions when enabled. When disabled, they cannot be claimed. Manual compensation is unaffected.'
+            )}
+          </FieldDescription>
         </Field>
       </div>
       <Field>

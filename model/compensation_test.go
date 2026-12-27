@@ -144,7 +144,9 @@ func (f *compensationFixture) consume(t *testing.T, user User, token Token, refe
 	require.NoError(t, err)
 	var evidence map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(other, &evidence))
-	evidence["usage_confirmed"] = evidence["usage_quantity_unknown"] != true
+	if _, exists := evidence["usage_confirmed"]; !exists {
+		evidence["usage_confirmed"] = evidence["usage_quantity_unknown"] != true
+	}
 	if _, exists := evidence["compensation_output_known"]; !exists {
 		evidence["compensation_output_known"] = evidence["usage_quantity_unknown"] != true
 	}
@@ -174,7 +176,7 @@ type compensationPreviewSnapshot struct {
 func (f *compensationFixture) preview(t *testing.T, actor int, manual bool, ids []int64, now int64) compensationPreviewSnapshot {
 	t.Helper()
 	var view compensationPreviewSnapshot
-	require.NoError(t, WithMarketingTransaction(context.Background(), func(tx *gorm.DB) error {
+	require.NoError(t, WithCompensationReadTransaction(context.Background(), func(tx *gorm.DB) error {
 		if len(ids) == 0 {
 			rule, err := ReadCompensationRule(tx)
 			if err != nil {
@@ -225,6 +227,108 @@ func TestCompensationPersistence(t *testing.T) {
 	for _, dialect := range dialects {
 		t.Run(dialect, func(t *testing.T) {
 			f := newCompensationFixture(t, dialect)
+			t.Run("candidate_list_batches_source_queries", func(t *testing.T) {
+				user, token, _ := f.user(t, "batch-read", 100, nil)
+				for i, amount := range []int64{10, 15, 20} {
+					f.consume(t, user, token, fmt.Sprintf("batch-read-%d", i), "text-model", compensationTestNow-100, amount, 0, `{"compensation_text":true}`)
+				}
+				recorder := &migrationSQLRecorder{}
+				var result *CompensationCandidatesResult
+				err := f.db.Session(&gorm.Session{Logger: recorder}).Transaction(func(tx *gorm.DB) error {
+					var err error
+					result, err = ListCompensationCandidates(tx, user.Id, false, f.rule, CompensationFilter{}, compensationTestNow)
+					return err
+				})
+				require.NoError(t, err)
+				require.Len(t, result.Items, 3)
+				assert.EqualValues(t, 20, result.Items[0].TotalQuota)
+				assert.Equal(t, "45", result.Summary[0].Money.Amount)
+				assert.LessOrEqual(t, len(recorder.statements), 18, "listing three requests must batch their source reads rather than query every source separately")
+			})
+			t.Run("read_views_do_not_wait_for_issuance_rule_lock_or_allow_payouts", func(t *testing.T) {
+				user, token, _ := f.user(t, "read-snapshot", 100, nil)
+				funding := f.consume(t, user, token, "read-snapshot", "text-model", compensationTestNow-10, 15, 0, `{"compensation_text":true}`)
+				preview := f.preview(t, user.Id, false, []int64{funding.ID}, compensationTestNow)
+				held := f.db.Begin()
+				require.NoError(t, held.Error)
+				defer held.Rollback()
+				_, err := ReadCompensationRule(held)
+				require.NoError(t, err)
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				require.NoError(t, WithCompensationReadTransaction(ctx, func(tx *gorm.DB) error {
+					rule, err := ReadCompensationRule(tx)
+					if err != nil {
+						return err
+					}
+					list, err := ListCompensationCandidates(tx, user.Id, false, *rule, CompensationFilter{}, compensationTestNow)
+					if err != nil {
+						return err
+					}
+					require.Len(t, list.Items, 1)
+					assert.Equal(t, funding.ID, list.Items[0].FundingID)
+					manual, err := CompensationPreview(tx, f.admin.Id, true, []int64{funding.ID}, compensationTestNow)
+					if err != nil {
+						return err
+					}
+					assert.Equal(t, "15", manual.Items[0].Money.Amount)
+					trial, err := PreviewCompensationRule(tx, f.admin.Id, *rule, compensationTestNow)
+					if err != nil {
+						return err
+					}
+					assert.GreaterOrEqual(t, trial.Total, len(list.Items))
+					_, err = IssueCompensation(tx, user.Id, false, CompensationClaimInput{OperationKey: "read-only-reject", FundingIDs: []int64{funding.ID}, Fingerprint: preview.Fingerprint}, compensationTestNow)
+					assert.ErrorIs(t, err, ErrMarketingTransaction)
+					_, err = SaveCompensationRule(tx, f.admin.Id, *rule, rule.Revision, compensationTestNow)
+					assert.ErrorIs(t, err, ErrMarketingTransaction)
+					return nil
+				}))
+				require.NoError(t, held.Rollback().Error)
+				var records int64
+				require.NoError(t, f.db.Model(&CompensationRecord{}).Where("funding_id = ?", funding.ID).Count(&records).Error)
+				assert.Zero(t, records)
+				var unchanged MarketingFunding
+				require.NoError(t, f.db.First(&unchanged, funding.ID).Error)
+				assert.Equal(t, *funding, unchanged)
+			})
+			t.Run("read_snapshots_preserve_owner_and_admin_role_boundaries", func(t *testing.T) {
+				owner, token, _ := f.user(t, "read-permission-owner", 100, nil)
+				manager, _, _ := f.user(t, "read-permission-manager", 100, nil)
+				peer, peerToken, _ := f.user(t, "read-permission-peer", 100, nil)
+				require.NoError(t, f.db.Model(&User{}).Where("id IN ?", []int{manager.Id, peer.Id}).Update("role", common.RoleAdminUser).Error)
+				fund := f.consume(t, owner, token, "read-permission-owner", "text-model", compensationTestNow-10, 10, 0, `{"compensation_text":true}`)
+				peerFund := f.consume(t, peer, peerToken, "read-permission-peer", "text-model", compensationTestNow-10, 10, 0, `{"compensation_text":true}`)
+				require.NoError(t, WithCompensationReadTransaction(context.Background(), func(tx *gorm.DB) error {
+					_, err := ListCompensationCandidates(tx, owner.Id, true, f.rule, CompensationFilter{}, compensationTestNow)
+					assert.ErrorIs(t, err, ErrMarketingAccess)
+					list, err := ListCompensationCandidates(tx, manager.Id, true, f.rule, CompensationFilter{}, compensationTestNow)
+					if err != nil {
+						return err
+					}
+					var ids []int64
+					for _, item := range list.Items {
+						ids = append(ids, item.FundingID)
+					}
+					assert.Contains(t, ids, fund.ID)
+					assert.NotContains(t, ids, peerFund.ID)
+					_, err = CompensationPreview(tx, manager.Id, true, []int64{peerFund.ID}, compensationTestNow)
+					assert.ErrorIs(t, err, ErrMarketingAccess)
+					preview, err := CompensationPreview(tx, f.admin.Id, true, []int64{peerFund.ID}, compensationTestNow)
+					if err != nil {
+						return err
+					}
+					assert.Equal(t, peerFund.ID, preview.Items[0].FundingID)
+					_, err = CompensationPreview(tx, owner.Id, false, []int64{peerFund.ID}, compensationTestNow)
+					assert.ErrorIs(t, err, ErrCompensationChanged)
+					return nil
+				}))
+				require.NoError(t, f.db.Model(&User{}).Where("id = ?", owner.Id).Update("status", common.UserStatusDisabled).Error)
+				err := WithCompensationReadTransaction(context.Background(), func(tx *gorm.DB) error {
+					_, err := ListCompensationCandidates(tx, owner.Id, false, f.rule, CompensationFilter{}, compensationTestNow)
+					return err
+				})
+				assert.ErrorIs(t, err, ErrMarketingAccess)
+			})
 			t.Run("mixed_sources_restore_exact_remaining_validity_and_replay", func(t *testing.T) {
 				user, token, originals := f.user(t, "mixed", 1000, []marketingGiftFixture{{30, compensationTestNow + 7200}, {10, compensationTestNow + 3*86400}})
 				funding := f.consume(t, user, token, "mixed", "text-model", compensationTestNow, 120, 0, `{"compensation_text":true}`)
@@ -409,7 +513,7 @@ func TestCompensationPersistence(t *testing.T) {
 				assert.Equal(t, 100, unchanged.Quota, "reconfirmed paid portion posts exactly once")
 			})
 
-			t.Run("threshold_known_usage_and_manual_independence", func(t *testing.T) {
+			t.Run("recorded_output_threshold_and_manual_independence", func(t *testing.T) {
 				user, token, _ := f.user(t, "eligibility", 1000, nil)
 				eligible := f.consume(t, user, token, "known-low", "eligible-model", compensationTestNow, 10, 1, `{"compensation_text":true}`)
 				unknown := f.consume(t, user, token, "unknown-zero", "unknown-model", compensationTestNow, 20, 0, `{"compensation_text":true,"usage_quantity_unknown":true}`)
@@ -417,14 +521,77 @@ func TestCompensationPersistence(t *testing.T) {
 				historical := f.consume(t, user, token, "historical-zero", "historical-model", compensationTestNow, 30, 0, `{}`)
 				high := f.consume(t, user, token, "high-output", "high-model", compensationTestNow, 40, 2, `{"compensation_text":true}`)
 				view := f.preview(t, user.Id, false, nil, compensationTestNow+1)
-				require.Len(t, view.Items, 1)
-				assert.Equal(t, eligible.ID, view.Items[0].FundingID)
+				require.Len(t, view.Items, 4)
+				assert.ElementsMatch(t, []int64{eligible.ID, unknown.ID, missingOutput.ID, historical.ID}, []int64{view.Items[0].FundingID, view.Items[1].FundingID, view.Items[2].FundingID, view.Items[3].FundingID}, "recorded low output remains eligible without confirmation or new markers")
 				for _, funding := range []*MarketingFunding{unknown, missingOutput, historical, high} {
 					manual := f.preview(t, f.admin.Id, true, []int64{funding.ID}, compensationTestNow+1)
 					require.Len(t, manual.Items, 1, "known settled source can be manually compensated without automatic token/protocol conditions")
 					_, err := f.claim(f.admin.Id, true, CompensationClaimInput{OperationKey: "manual-" + strconv.FormatInt(funding.ID, 10), FundingIDs: []int64{funding.ID}, Fingerprint: manual.Fingerprint, Reason: "verified original request charge"}, compensationTestNow+1)
 					require.NoError(t, err)
 				}
+			})
+			t.Run("client_gone_switch_is_additional_and_rechecked_before_credit", func(t *testing.T) {
+				previous := f.rule
+				defer f.setRule(t, previous)
+				var legacy CompensationRule
+				data, err := common.Marshal(f.rule)
+				require.NoError(t, err)
+				var payload map[string]any
+				require.NoError(t, common.Unmarshal(data, &payload))
+				delete(payload, "compensate_client_gone")
+				data, err = common.Marshal(payload)
+				require.NoError(t, err)
+				require.NoError(t, common.Unmarshal(data, &legacy))
+				assert.False(t, legacy.CompensateClientGone, "old saved rules default to excluding client_gone")
+				f.setRule(t, legacy)
+				user, token, _ := f.user(t, "gone-switch", 1000, []marketingGiftFixture{{20, compensationTestNow + 7200}})
+				normal := f.consume(t, user, token, "gone-normal", "text-model", compensationTestNow, 10, 1, `{"usage_confirmed":false,"usage_estimated":true,"usage_quantity_unknown":true}`)
+				goneLog := f.consume(t, user, token, "gone-log", "text-model", compensationTestNow, 20, 0, `{"stream_status":{"end_reason":"client_gone"}}`)
+				goneEvidence := f.consume(t, user, token, "gone-evidence", "text-model", compensationTestNow, 30, 1, `{"stream_outcome":{"EndReason":"client_gone"}}`)
+				high := f.consume(t, user, token, "gone-high", "text-model", compensationTestNow, 40, 2, `{"stream_status":{"end_reason":"client_gone"}}`)
+				view := f.preview(t, user.Id, false, nil, compensationTestNow+1)
+				require.Len(t, view.Items, 1)
+				assert.Equal(t, normal.ID, view.Items[0].FundingID, "non-client_gone requests still use recorded output even when estimated")
+				rule := f.rule
+				rule.CompensateClientGone = true
+				f.setRule(t, rule)
+				stored, err := ReadCompensationRule(f.db)
+				require.NoError(t, err)
+				assert.True(t, stored.CompensateClientGone)
+				view = f.preview(t, user.Id, false, nil, compensationTestNow+1)
+				require.Len(t, view.Items, 3)
+				var ids []int64
+				for _, item := range view.Items {
+					ids = append(ids, item.FundingID)
+				}
+				assert.ElementsMatch(t, []int64{normal.ID, goneLog.ID, goneEvidence.ID}, ids)
+				assert.NotContains(t, ids, high.ID, "enabling client_gone does not bypass the output threshold")
+				preview := f.preview(t, user.Id, false, []int64{goneEvidence.ID}, compensationTestNow+1)
+				rule = f.rule
+				rule.CompensateClientGone = false
+				f.setRule(t, rule)
+				_, err = f.claim(user.Id, false, CompensationClaimInput{OperationKey: "gone-stale-rule", FundingIDs: []int64{goneEvidence.ID}, Fingerprint: preview.Fingerprint}, compensationTestNow+1)
+				require.ErrorIs(t, err, ErrCompensationChanged)
+				manual := f.preview(t, f.admin.Id, true, []int64{goneLog.ID}, compensationTestNow+1)
+				result, err := f.claim(f.admin.Id, true, CompensationClaimInput{OperationKey: "gone-manual", FundingIDs: []int64{goneLog.ID}, Fingerprint: manual.Fingerprint, Reason: "Manual empty-response compensation"}, compensationTestNow+1)
+				require.NoError(t, err)
+				require.Len(t, result.Items, 1)
+				assert.EqualValues(t, 20, result.Items[0].TotalQuota)
+				assert.EqualValues(t, 10, result.Items[0].PaidQuota)
+				assert.EqualValues(t, 10, result.Items[0].GiftQuota)
+				rule = f.rule
+				rule.CompensateClientGone = true
+				f.setRule(t, rule)
+				preview = f.preview(t, user.Id, false, []int64{goneEvidence.ID}, compensationTestNow+1)
+				input := CompensationClaimInput{OperationKey: "gone-self", FundingIDs: []int64{goneEvidence.ID}, Fingerprint: preview.Fingerprint}
+				first, err := f.claim(user.Id, false, input, compensationTestNow+1)
+				require.NoError(t, err)
+				replayed, err := f.claim(user.Id, false, input, compensationTestNow+1)
+				require.NoError(t, err)
+				assert.Equal(t, first, replayed)
+				view = f.preview(t, user.Id, false, nil, compensationTestNow+1)
+				require.Len(t, view.Items, 1)
+				assert.Equal(t, normal.ID, view.Items[0].FundingID, "already compensated client_gone requests cannot be claimed again")
 			})
 
 			t.Run("previous_settlement_reversal_limits_compensation_to_net_charge", func(t *testing.T) {

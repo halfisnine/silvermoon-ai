@@ -16,11 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
 import { useState } from 'react'
+import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import en from '@/i18n/locales/en.json'
+import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
 
 import { UnlimitedModelPicker, RequestModelPicker } from '../model-picker'
@@ -179,5 +183,114 @@ it('changing rules invalidates the preview even after restoring an old value, an
   expect(
     post.mock.calls.every(([url]) => String(url).endsWith('/rule/preview'))
   ).toBe(true)
+  client.clear()
+})
+
+it('client_gone compensation defaults off for old rules and changing it requires a new preview before saving', async () => {
+  const legacyRule = { ...rule }
+  Reflect.deleteProperty(legacyRule, 'compensate_client_gone')
+  const post = vi.spyOn(api, 'post').mockImplementation(async (_url, body) => ({
+    data: {
+      success: true,
+      data: {
+        rule: (body as { rule: typeof rule }).rule,
+        models: [],
+        items: [candidate],
+        omitted: 0,
+        summary,
+      },
+    },
+  }))
+  const put = vi.spyOn(api, 'put').mockImplementation(async (_url, body) => ({
+    data: {
+      success: true,
+      data: {
+        rule: { ...(body as { rule: typeof rule }).rule, revision: 2 },
+        models: [],
+      },
+    },
+  }))
+  const user = userEvent.setup()
+  const { client } = renderCompensation(
+    <CompensationRules rule={legacyRule} models={[]} />
+  )
+  const toggle = screen.getByRole('switch', {
+    name: 'Allow compensation for interrupted requests',
+  })
+  expect(toggle).not.toBeChecked()
+  await user.click(
+    screen.getByRole('button', { name: 'Preview current conditions' })
+  )
+  await screen.findByText('1 requests currently match these conditions.')
+  expect(post).toHaveBeenLastCalledWith(
+    '/api/compensation/admin/rule/preview',
+    {
+      rule: expect.objectContaining({
+        compensate_client_gone: false,
+        output_token_max: 1,
+      }),
+    }
+  )
+  await user.click(toggle)
+  expect(
+    screen.getByRole('button', { name: 'Save compensation settings' })
+  ).toBeDisabled()
+  expect(
+    screen.queryByText('1 requests currently match these conditions.')
+  ).not.toBeInTheDocument()
+  await user.click(
+    screen.getByRole('button', { name: 'Preview current conditions' })
+  )
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Save compensation settings' })
+    ).toBeEnabled()
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Save compensation settings' })
+  )
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/compensation/admin/rule', {
+      rule: expect.objectContaining({
+        compensate_client_gone: true,
+        output_token_max: 1,
+      }),
+      expected_revision: 1,
+    })
+  )
+  expect(
+    post.mock.calls.every(([url]) => String(url).endsWith('/rule/preview'))
+  ).toBe(true)
+  client.clear()
+})
+
+it('the interrupted-request switch uses real Chinese translations and follows language changes', async () => {
+  const instance = createInstance()
+  await instance.init({
+    lng: 'zhCN',
+    fallbackLng: 'en',
+    resources: { en, zhCN: zh },
+  })
+  const { client } = renderCompensation(
+    <I18nextProvider i18n={instance}>
+      <CompensationRules rule={rule} models={[]} />
+    </I18nextProvider>
+  )
+  expect(
+    screen.getByRole('switch', { name: '允许补偿连接中断的请求' })
+  ).toBeVisible()
+  expect(
+    screen.getByText(
+      '标记为 client_gone 的请求，开启后仍须满足输出 token、时间和笔数等补偿条件；关闭后不可自助领取。管理员手动补偿不受影响。'
+    )
+  ).toBeVisible()
+  await act(async () => {
+    await instance.changeLanguage('en')
+  })
+  expect(
+    screen.getByRole('switch', {
+      name: 'Allow compensation for interrupted requests',
+    })
+  ).toBeVisible()
   client.clear()
 })

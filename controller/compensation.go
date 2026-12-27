@@ -45,25 +45,18 @@ func CompensationRead(c *gin.Context) {
 		}
 	}
 	var result any
-	err := model.WithMarketingTransaction(c.Request.Context(), func(tx *gorm.DB) error {
-		// The same singleton/owner ordering is used by read previews and mutations.
+	err := model.WithCompensationReadTransaction(c.Request.Context(), func(tx *gorm.DB) error {
 		rule, err := model.ReadCompensationRule(tx)
 		if err != nil {
 			return err
-		}
-		if admin {
-			if err = model.AuthorizeMarketingAdmin(tx, identity.UserID); err != nil {
-				return err
-			}
-		} else {
-			if err = model.AuthorizeMarketingUser(tx, identity.UserID); err != nil {
-				return err
-			}
 		}
 		switch c.Param("resource") {
 		case "rule":
 			if !admin {
 				return model.ErrMarketingAccess
+			}
+			if err = model.AuthorizeCompensationRead(tx, identity.UserID, true); err != nil {
+				return err
 			}
 			models := []string{}
 			if err = tx.Model(&model.Ability{}).Where("enabled = ?", true).Distinct("model").Order("model").Pluck("model", &models).Error; err != nil {
@@ -121,7 +114,11 @@ func CompensationWrite(c *gin.Context) {
 		return
 	}
 	var result any
-	err = model.WithMarketingTransaction(c.Request.Context(), func(tx *gorm.DB) error {
+	transaction := model.WithMarketingTransaction
+	if c.Param("resource") == "preview" || (c.Param("resource") == "rule" && c.Param("action") == "preview") {
+		transaction = model.WithCompensationReadTransaction
+	}
+	err = transaction(c.Request.Context(), func(tx *gorm.DB) error {
 		switch c.Param("resource") {
 		case "rule":
 			if !admin {

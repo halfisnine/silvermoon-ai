@@ -226,6 +226,8 @@ def matrix(package):
                           f'MV2_POSTGRES_DSN=postgres://{quote(user)}:{quote(private["DEV_DB_PASSWORD"], safe="")}@dev-postgres:5432/{database}?sslmode=disable']
                 network = 'dev-shared'
                 test_filter = '^TestCompensation(Persistence|Process)$'
+                if package == 'service':
+                    test_filter = '^TestMarketingBillingSessionLifecycle$/^' + dialect + '$'
                 if package == 'controller':
                     network = 'none' if dialect == 'sqlite' else 'container:' + (mysql_name if dialect == 'mysql' else 'dev-shared-postgres-1')
                     test_filter = '^TestCompensationHTTP$'
@@ -303,6 +305,6 @@ def release_matrix(dialect, database, mysql_name, mysql_password, pg_user, pg_pa
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('phase', choices=('build', 'run'))
-    parser.add_argument('--package', choices=('model', 'controller', 'release'), default='model')
+    parser.add_argument('--package', choices=('model', 'controller', 'service', 'release'), default='model')
     args = parser.parse_args()
     build(args.package) if args.phase == 'build' else matrix(args.package)

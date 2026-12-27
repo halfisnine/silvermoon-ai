@@ -49,7 +49,7 @@ export function CompensationConfirmation(props: {
               'Each request is credited once. Paid funds return to paid balance and gift credits retain their source. Estimated expiry is fixed by the server when credited.'
             )
           : t(
-              'Return fees for {{count}} requests to paid balance and gift credits. Review the amounts and gift validity before confirming.',
+              'Return fees for {{count}} requests to paid balance and gift credits. Review the amounts before confirming.',
               { count: props.preview?.items.length ?? 0 }
             )
       }
@@ -61,11 +61,7 @@ export function CompensationConfirmation(props: {
     >
       <div className='max-h-[55dvh] min-h-0 space-y-4 overflow-y-auto overscroll-contain'>
         {props.preview && !props.admin && (
-          <CompensationReceipt
-            items={props.preview.items}
-            validity={props.preview.rule.gift_validity}
-            estimated
-          />
+          <CompensationReceipt items={props.preview.items} />
         )}
         {props.admin &&
           props.preview?.items.map((item) => (
@@ -164,12 +160,7 @@ export function CompensationClaimResult(props: {
         )
       }
     >
-      {!props.admin && (
-        <CompensationReceipt
-          items={props.result.items}
-          validity={props.result.items[0]?.gift_validity ?? ''}
-        />
-      )}
+      {!props.admin && <CompensationReceipt items={props.result.items} />}
       {props.admin && (
         <div className='space-y-4'>
           {props.result.items.map((item) => (
