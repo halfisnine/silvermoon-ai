@@ -24,6 +24,7 @@ export type Rule = {
   starts_at: number
   recent_days: number
   output_token_max: number
+  compensate_client_gone: boolean
   unlimited_models: string[]
   remaining_unlimited: boolean
   remaining_limit: number

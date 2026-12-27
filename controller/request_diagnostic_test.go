@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/openai"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -469,3 +470,144 @@ func TestRequestDiagnosticNonStreamWriteFailureAndDisabledHeaderFiltering(t *tes
 	assert.Empty(t, seen.Get("X-Silvermoon-Request-ID"))
 	assert.Empty(t, seen.Get("X-Diagnostic-Trace-ID"))
 }
+
+// The completion result is independent of a connection that closes while the
+// relay is finishing its accounting. Exercise real response parsers and writers,
+// including HTTP-200 failures that must never be promoted by usage or byte counts.
+func TestRequestDiagnosticCompletionBoundary(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	defer func() { constant.StreamingTimeout = oldTimeout }()
+	settings := operation_setting.GetGeneralSetting()
+	oldPing := settings.PingIntervalEnabled
+	settings.PingIntervalEnabled = false
+	defer func() { settings.PingIntervalEnabled = oldPing }()
+	chat := `{"id":"complete","choices":[{"message":{"content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}`
+	for _, tc := range []struct {
+		name, body, want, writer                                                                               string
+		cancelBefore, cancelAfter, responses, stream, readError, readCanceled, dispatchCanceled, businessError bool
+	}{
+		{name: "complete_then_close", body: chat, cancelAfter: true, want: "success"},
+		{name: "complete_keepalive", body: chat, want: "success"},
+		{name: "cancel_before_delivery", body: chat, cancelBefore: true, want: "inbound_context_done"},
+		{name: "read_failure", body: chat, readError: true, cancelAfter: true, want: "relay_error"},
+		{name: "read_canceled", body: chat, readCanceled: true, cancelAfter: true, want: "inbound_context_done"},
+		{name: "masked_dispatch_canceled", dispatchCanceled: true, cancelAfter: true, want: "inbound_context_done"},
+		{name: "malformed_json", body: chat[:len(chat)-1], cancelAfter: true, want: "relay_error"},
+		{name: "chat_missing_finish_reason", body: strings.ReplaceAll(chat, `,"finish_reason":"stop"`, ""), cancelAfter: true, want: "missing_terminal"},
+		{name: "chat_missing_choices_with_usage", body: `{"usage":{"prompt_tokens":5,"completion_tokens":2}}`, cancelAfter: true, want: "missing_terminal"},
+		{name: "supplier_error_with_usage", body: `{"error":{"type":"supplier_error","message":"failed"},"usage":{"prompt_tokens":5,"completion_tokens":2}}`, want: "relay_error"},
+		{name: "write_failure", body: chat, writer: "failed", cancelAfter: true, want: "caller_write_failed"},
+		{name: "short_write", body: chat, writer: "short", cancelAfter: true, want: "caller_write_failed"},
+		{name: "flush_failure_after_body", body: chat, writer: "flush", cancelAfter: true, want: "caller_write_failed"},
+		{name: "business_failure_after_body", body: chat, businessError: true, cancelAfter: true, want: "relay_error"},
+		{name: "responses_complete_then_close", body: `{"status":"completed","output":[],"usage":{"input_tokens":5,"output_tokens":2}}`, responses: true, cancelAfter: true, want: "success"},
+		{name: "responses_failed_with_usage", body: `{"status":"failed","output":[],"usage":{"input_tokens":5,"output_tokens":2}}`, responses: true, cancelAfter: true, want: "response_failed"},
+		{name: "responses_incomplete_with_usage", body: `{"status":"incomplete","output":[],"usage":{"input_tokens":5,"output_tokens":2}}`, responses: true, cancelAfter: true, want: "response_incomplete"},
+		{name: "responses_missing_terminal_with_usage", body: `{"output":[],"usage":{"input_tokens":5,"output_tokens":2}}`, responses: true, cancelAfter: true, want: "missing_terminal"},
+		{name: "stream_incomplete_with_terminal", body: "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n\ndata: [DONE]\n\n", responses: true, stream: true, cancelAfter: true, want: "response_incomplete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open(t.TempDir()+"/boundary.sqlite"), &gorm.Config{})
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			defer sqlDB.Close()
+			store, err := model.NewRequestDiagnosticStore(db, 1<<20, 1<<20)
+			require.NoError(t, err)
+			sink := model.NewRequestDiagnosticSink(store)
+			previous := model.DiagnosticSink
+			model.DiagnosticSink = sink
+			defer func() { model.DiagnosticSink = previous }()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			engine := gin.New()
+			engine.Use(middleware.RequestId(), func(c *gin.Context) {
+				switch tc.writer {
+				case "failed":
+					c.Writer = diagnosticFailedGinWriter{c.Writer}
+				case "short":
+					c.Writer = diagnosticShortGinWriter{c.Writer}
+				case "flush":
+					c.Writer = diagnosticFlushFailedGinWriter{c.Writer}
+				}
+				c.Next()
+			}, middleware.RequestDiagnostics())
+			engine.POST("/v1/chat/completions", func(c *gin.Context) {
+				info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-test"}, StartTime: time.Now(), IsStream: tc.stream, RelayFormat: types.RelayFormatOpenAI, RelayMode: relayconstant.RelayModeChatCompletions}
+				info.SetEstimatePromptTokens(5)
+				reader := io.Reader(strings.NewReader(tc.body))
+				if tc.readError {
+					reader = io.MultiReader(reader, diagnosticReadFailure{io.ErrUnexpectedEOF})
+				}
+				if tc.readCanceled {
+					reader = io.MultiReader(reader, diagnosticReadFailure{context.Canceled})
+				}
+				recorder := common.RequestDiagnostic(c)
+				header := http.Header{"Content-Type": {"application/json"}}
+				if tc.stream {
+					header.Set("Content-Type", "text/event-stream")
+				}
+				recorder.Headers(header)
+				resp := &http.Response{StatusCode: 200, Header: header, Body: recorder.Body(io.NopCloser(reader))}
+				if tc.cancelBefore {
+					cancel()
+				}
+				var apiErr *types.NewAPIError
+				switch {
+				case tc.dispatchCanceled:
+					recorder.ObserveUpstreamError(context.Canceled)
+					apiErr = types.NewError(context.Canceled, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
+				case tc.stream:
+					_, apiErr = openai.OaiResponsesStreamHandler(c, info, resp)
+				case tc.responses:
+					_, apiErr = openai.OaiResponsesHandler(c, info, resp)
+				default:
+					_, apiErr = openai.OpenaiHandler(c, info, resp)
+				}
+				if tc.businessError {
+					apiErr = types.NewError(io.ErrUnexpectedEOF, types.ErrorCodeBadResponse)
+				}
+				// Simulate the error envelope even when status mapping keeps HTTP 200.
+				if apiErr != nil {
+					c.JSON(200, gin.H{"error": "response failed"})
+				}
+				if tc.cancelAfter {
+					cancel()
+				}
+				service.RecordRelayDiagnosticResult(c, info, apiErr)
+			})
+			request := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{}`)).WithContext(ctx)
+			request.Header.Set("X-Diagnostic-Trace-ID", tc.name)
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, request)
+			flushCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			require.NoError(t, sink.Close(flushCtx))
+			records, err := store.Query(context.Background(), tc.name)
+			require.NoError(t, err)
+			require.Len(t, records, 1)
+			d := records[0]
+			assert.Equal(t, tc.want, d.EndReason)
+			require.NotEmpty(t, d.Events)
+			assert.Equal(t, "finished", d.Events[len(d.Events)-1].Name)
+			assert.Equal(t, tc.want, d.Events[len(d.Events)-1].Detail)
+			if tc.want == "success" {
+				assert.Contains(t, w.Body.String(), `"usage"`)
+				assert.Equal(t, "not_required", d.Inbound.State)
+			}
+		})
+	}
+}
+
+type diagnosticShortGinWriter struct{ gin.ResponseWriter }
+
+func (w diagnosticShortGinWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
+
+type diagnosticFlushFailedGinWriter struct{ gin.ResponseWriter }
+
+func (w diagnosticFlushFailedGinWriter) FlushError() error { return io.ErrClosedPipe }
+
+type diagnosticReadFailure struct{ err error }
+
+func (r diagnosticReadFailure) Read([]byte) (int, error) { return 0, r.err }

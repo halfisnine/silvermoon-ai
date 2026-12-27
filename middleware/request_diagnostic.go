@@ -58,7 +58,10 @@ func RequestDiagnostics() gin.HandlerFunc {
 			if c.Writer.Status() >= 400 {
 				reason = "http_error"
 			}
-			if c.Request.Context().Err() != nil {
+			// A complete body accepted by the relay is not undone by a later
+			// connection close during accounting/cleanup. Neither fact alone is
+			// sufficient, and explicit failures below still take precedence.
+			if c.Request.Context().Err() != nil && !(c.GetBool("request_diagnostic_body_written") && c.GetBool("request_diagnostic_relay_success")) {
 				reason = "inbound_context_done"
 			}
 			if v, ok := c.Get("request_diagnostic_end_reason"); ok {
@@ -66,24 +69,23 @@ func RequestDiagnostics() gin.HandlerFunc {
 					reason = s
 				}
 			}
-			record := recorder.Finish(reason)
+			normalStream := false
 			if value, exists := c.Get("request_diagnostic_stream_status"); exists {
 				if status, ok := value.(interface {
 					IsNormalEnd() bool
 					HasErrors() bool
 					ResponseFailed() bool
-				}); ok && status.IsNormalEnd() && !status.HasErrors() && !status.ResponseFailed() {
-					if record.TerminalSeen {
-						record.EndReason = "success"
-					} else {
-						record.EndReason = "missing_terminal"
+					ResponseOutcome() string
+				}); ok {
+					outcome := status.ResponseOutcome()
+					if outcome != "" && outcome != "completed" {
+						reason = "response_" + outcome
+					} else if status.IsNormalEnd() && !status.HasErrors() && !status.ResponseFailed() && reason != "relay_error" && c.Writer.Status() < 400 {
+						normalStream = true
 					}
 				}
 			}
-
-			if record.WriteError != "" {
-				record.EndReason = "caller_write_failed"
-			}
+			record := recorder.Finish(reason, normalStream)
 			if record.EndReason == "success" {
 				record.Samples = nil
 			} else {

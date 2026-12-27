@@ -229,7 +229,11 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 					}()
 					if err != nil {
 						logger.LogError(c, common.LogText("ping data error: %s", err.Error()))
-						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPingFail, err)
+						if requestErr := c.Request.Context().Err(); requestErr != nil {
+							info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, requestErr)
+						} else {
+							info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPingFail, err)
+						}
 						return
 					}
 					logger.LogDebug(c, "ping data sent")
@@ -339,6 +343,12 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 
 		// Closing the upstream body is part of stopping the scanner. Its EOF or
 		// read error must not replace the actual stop reason or add a false error.
+		// A context-bound HTTP body can report cancellation before the main
+		// select observes it; preserve client_gone rather than scanner_error.
+		if requestErr := c.Request.Context().Err(); requestErr != nil {
+			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, requestErr)
+			return
+		}
 		if ctx.Err() != nil {
 			return
 		}

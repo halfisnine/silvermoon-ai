@@ -35,7 +35,7 @@ import { formatNumber } from '@/lib/format'
 
 import type { Candidate, CompensationRecord } from './types'
 
-function RequestIDCell(props: { requestID: string }) {
+export function RequestIDCell(props: { requestID: string }) {
   const { t } = useTranslation()
   const shortID =
     props.requestID.length > 16

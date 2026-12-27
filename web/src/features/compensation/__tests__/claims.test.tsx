@@ -835,47 +835,60 @@ it('gift details preserve exact seconds, distinguish expired returned funds and 
   expect(screen.queryByText(/^Actual expiry:/)).not.toBeInTheDocument()
 })
 
-it('gift validity starts collapsed, groups matching durations and expands by keyboard in a bounded scroll area', async () => {
-  const mixed = {
+it('a user receipt with many gift sources shows amounts without validity groups or durations', () => {
+  const manyGifts = {
     ...candidate,
-    sources: [...candidate.sources, { ...source, debit_id: 14 }],
+    sources: Array.from({ length: 115 }, (_, index) => ({
+      ...source,
+      debit_id: index + 100,
+      remaining_seconds: 597940 + index,
+    })),
   }
   const { client } = renderCompensation(
-    <CompensationReceipt
-      items={[mixed]}
-      validity='restore_remaining'
-      estimated
-    />
+    <CompensationReceipt items={[manyGifts]} />
   )
   clients.push(client)
-  const user = userEvent.setup()
-  const toggle = screen.getByRole('button', {
-    name: 'Returned gift validity (2)',
-  })
-  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.getByText('Usable gift credits')).toBeVisible()
   expect(
-    screen.queryByText('Valid for 2 hours after credit')
+    screen.queryByRole('button', { name: /Returned gift validity/ })
   ).not.toBeInTheDocument()
-  toggle.focus()
-  await user.keyboard('{Enter}')
-  expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  const gifts = screen.getByRole('region', { name: 'Returned gift validity' })
-  expect(within(gifts).getAllByRole('listitem')).toHaveLength(2)
   expect(
-    within(gifts).getByText(/\$0.06.*Valid for 2 hours after credit/)
-  ).toBeVisible()
-  expect(gifts).toHaveClass('[&>[data-slot=scroll-area-viewport]]:max-h-40')
+    screen.queryByText(/seconds|Expires at|after credit/)
+  ).not.toBeInTheDocument()
+  expect(screen.queryByRole('list')).not.toBeInTheDocument()
+})
+
+it('user receipt request details keep long IDs compact and allow viewing and copying the complete ID', async () => {
+  const requestID = '202612260000000000000000000000000000abcdef'
+  const user = userEvent.setup()
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  const { client } = renderCompensation(
+    <CompensationReceipt items={[{ ...candidate, request_id: requestID }]} />
+  )
+  clients.push(client)
+  const details = screen.getByRole('button', { name: 'View request details' })
+  expect(details).toHaveAttribute('aria-expanded', 'false')
+  await user.click(details)
+  const region = screen.getByRole('region', { name: 'Request details' })
+  expect(within(region).getByText(candidate.model)).toBeVisible()
+  expect(within(region).queryByText(requestID)).not.toBeInTheDocument()
+  await user.click(
+    within(region).getByRole('button', { name: 'Copy request ID' })
+  )
+  expect(copy).toHaveBeenCalledWith(requestID)
+  const trigger = within(region).getByRole('button', {
+    name: '20261226…abcdef',
+  })
+  trigger.focus()
   await user.keyboard('{Enter}')
-  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(await screen.findByText(requestID)).toBeVisible()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(trigger).toHaveFocus())
 })
 
 it('paid-only receipts omit gift validity and user request details show amounts without source policy or expiry', async () => {
   const { client, view } = renderCompensation(
-    <CompensationReceipt
-      items={[candidate]}
-      validity='restore_remaining'
-      estimated
-    />
+    <CompensationReceipt items={[candidate]} />
   )
   clients.push(client)
   const user = userEvent.setup()
@@ -895,7 +908,6 @@ it('paid-only receipts omit gift validity and user request details show amounts 
           sources: candidate.sources.filter((item) => !item.original_gift_id),
         },
       ]}
-      validity='restore_remaining'
     />
   )
   clients.push(paidOnly.client)
@@ -949,7 +961,6 @@ it('CNY receipts show the currency symbol without a redundant code', () => {
           sources: [],
         },
       ]}
-      validity='restore_remaining'
     />
   )
   clients.push(client)

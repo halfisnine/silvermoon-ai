@@ -36,6 +36,7 @@ export const rule: Rule = {
   starts_at: 1798160400,
   recent_days: 7,
   output_token_max: 1,
+  compensate_client_gone: false,
   unlimited_models: ['gemini-a', 'claude-b'],
   remaining_unlimited: false,
   remaining_limit: 5,

@@ -291,6 +291,20 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 	if oaiError := simpleResponse.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
+	// Parsing JSON (or seeing usage) does not establish protocol completion.
+	// Keep missing chat/completion terminals abnormal in diagnostics without
+	// changing the response, usage, or billing behavior of compatible providers.
+	if common.RequestDiagnostic(c) != nil && (info.RelayMode == relayconstant.RelayModeChatCompletions || info.RelayMode == relayconstant.RelayModeCompletions) {
+		if len(simpleResponse.Choices) == 0 {
+			c.Set("request_diagnostic_end_reason", "missing_terminal")
+		}
+		for _, choice := range simpleResponse.Choices {
+			if choice.FinishReason == "" {
+				c.Set("request_diagnostic_end_reason", "missing_terminal")
+				break
+			}
+		}
+	}
 
 	info.ObserveResponseModel(simpleResponse.Model)
 	for _, choice := range simpleResponse.Choices {

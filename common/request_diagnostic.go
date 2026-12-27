@@ -28,9 +28,10 @@ var compressors = make(chan struct{}, 2)
 
 type requestDiagnosticContextKey struct{}
 type RequestDiagnosticRecorder struct {
-	mu      sync.Mutex
-	started time.Time
-	value   Diagnostic
+	mu               sync.Mutex
+	started          time.Time
+	value            Diagnostic
+	upstreamCanceled bool
 }
 
 func NewRequestDiagnostic(id, trace, caller string, attempt int) *RequestDiagnosticRecorder {
@@ -62,6 +63,23 @@ func (r *RequestDiagnosticRecorder) Event(name, detail string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.event(name, detail)
+}
+
+// ObserveUpstreamError retains the transport cause before public error masking
+// discards error identity. The cause itself is not retained or serialized.
+func (r *RequestDiagnosticRecorder) ObserveUpstreamError(err error) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.upstreamCanceled = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func (r *RequestDiagnosticRecorder) UpstreamCanceled() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.upstreamCanceled
 }
 func (r *RequestDiagnosticRecorder) event(name, detail string) {
 	if len(detail) > 512 {
@@ -295,9 +313,18 @@ func (r *RequestDiagnosticRecorder) Write(n int, err error) {
 		r.event("caller_write_failed", r.value.WriteError)
 	}
 }
-func (r *RequestDiagnosticRecorder) Finish(reason string) Diagnostic {
+func (r *RequestDiagnosticRecorder) Finish(reason string, normalStream bool) Diagnostic {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if normalStream {
+		reason = "missing_terminal"
+		if r.value.TerminalSeen {
+			reason = "success"
+		}
+	}
+	if r.value.WriteError != "" {
+		reason = "caller_write_failed"
+	}
 	r.value.EndReason = reason
 	r.event("finished", reason)
 	out := r.value
@@ -392,6 +419,9 @@ type observedBody struct {
 
 func (b *observedBody) Read(p []byte) (int, error) {
 	n, e := b.ReadCloser.Read(p)
+	if e != nil {
+		b.r.ObserveUpstreamError(e)
+	}
 	b.bytes += int64(n)
 	if len(b.prefix) < 64<<10 {
 		take := min(n, (64<<10)-len(b.prefix))

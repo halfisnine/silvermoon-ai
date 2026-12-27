@@ -38,16 +38,17 @@ type CompensationSettings struct {
 func (CompensationSettings) TableName() string { return "compensation_settings" }
 
 type CompensationRule struct {
-	Revision           int64    `json:"revision"`
-	Enabled            bool     `json:"enabled"`
-	PauseReason        string   `json:"pause_reason"`
-	StartsAt           int64    `json:"starts_at"`
-	RecentDays         int      `json:"recent_days"`
-	OutputTokenMax     int      `json:"output_token_max"`
-	UnlimitedModels    []string `json:"unlimited_models"`
-	RemainingUnlimited bool     `json:"remaining_unlimited"`
-	RemainingLimit     int      `json:"remaining_limit"`
-	GiftValidity       string   `json:"gift_validity"`
+	Revision             int64    `json:"revision"`
+	Enabled              bool     `json:"enabled"`
+	PauseReason          string   `json:"pause_reason"`
+	StartsAt             int64    `json:"starts_at"`
+	RecentDays           int      `json:"recent_days"`
+	OutputTokenMax       int      `json:"output_token_max"`
+	CompensateClientGone bool     `json:"compensate_client_gone"`
+	UnlimitedModels      []string `json:"unlimited_models"`
+	RemainingUnlimited   bool     `json:"remaining_unlimited"`
+	RemainingLimit       int      `json:"remaining_limit"`
+	GiftValidity         string   `json:"gift_validity"`
 }
 
 type CompensationRecord struct {
@@ -171,7 +172,7 @@ func MigrateCompensation(db *gorm.DB) error {
 
 func ReadCompensationRule(tx *gorm.DB) (*CompensationRule, error) {
 	var row CompensationSettings
-	if err := lockForUpdate(tx).First(&row, 1).Error; err != nil {
+	if err := compensationQuery(tx).First(&row, 1).Error; err != nil {
 		return nil, err
 	}
 	var rule CompensationRule
@@ -196,11 +197,14 @@ func (rule *CompensationRule) Validate() error {
 	return nil
 }
 func SaveCompensationRule(tx *gorm.DB, actorID int, rule CompensationRule, expectedRevision, now int64) (*CompensationRule, error) {
+	if compensationReadOnly(tx) {
+		return nil, ErrMarketingTransaction
+	}
 	current, err := ReadCompensationRule(tx)
 	if err != nil {
 		return nil, err
 	}
-	if err = AuthorizeMarketingAdmin(tx, actorID); err != nil {
+	if err = authorizeCompensationActor(tx, actorID, true); err != nil {
 		return nil, err
 	}
 	if err = rule.Validate(); err != nil {
@@ -256,33 +260,62 @@ func CompensationFingerprint(rule CompensationRule, items []CompensationCandidat
 }
 
 func compensationCandidate(tx *gorm.DB, funding MarketingFunding, rule CompensationRule, now int64, automatic bool) (*CompensationCandidate, error) {
-	if funding.State != "settled" || !funding.FinalObserved || !funding.CostKnown || funding.Realtime || funding.TokenID < 0 || funding.SettledQuota <= 0 || funding.SettledQuota > common.MaxWalletQuota || funding.ActualQuota != funding.SettledQuota || funding.ReservedQuota != 0 || funding.QualifiedAt <= 0 || funding.QualifiedAt > now {
+	if !compensationFundingAvailable(funding, now) {
 		return nil, ErrCompensationUnavailable
 	}
-	var existing CompensationRecord
-	err := lockForUpdate(tx).Where("funding_id = ?", funding.ID).First(&existing).Error
-	if err == nil {
-		return nil, ErrCompensationUnavailable
+	var facts *compensationFacts
+	if value, ok := tx.Get(compensationFactsKey); ok {
+		facts, _ = value.(*compensationFacts)
 	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
+	var err error
+	if facts != nil {
+		if facts.recorded[funding.ID] {
+			return nil, ErrCompensationUnavailable
+		}
+	} else {
+		var existing CompensationRecord
+		err = compensationQuery(tx).Where("funding_id = ?", funding.ID).First(&existing).Error
+		if err == nil {
+			return nil, ErrCompensationUnavailable
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
 	}
 	var user User
-	if err = lockForUpdate(tx).First(&user, funding.UserID).Error; err != nil {
+	if facts != nil {
+		var exists bool
+		user, exists = facts.users[funding.UserID]
+		if !exists {
+			return nil, gorm.ErrRecordNotFound
+		}
+	} else if err = compensationQuery(tx).First(&user, funding.UserID).Error; err != nil {
 		return nil, err
 	}
 	if user.Status != common.UserStatusEnabled {
 		return nil, ErrCompensationUnavailable
 	}
 	var account MarketingAccount
-	if err = lockForUpdate(tx).First(&account, "user_id = ?", funding.UserID).Error; err != nil {
+	if facts != nil {
+		var exists bool
+		account, exists = facts.accounts[funding.UserID]
+		if !exists {
+			return nil, gorm.ErrRecordNotFound
+		}
+	} else if err = compensationQuery(tx).First(&account, "user_id = ?", funding.UserID).Error; err != nil {
 		return nil, err
 	}
 	if account.OriginState != "verified" || account.ClearFactSequence != 0 {
 		return nil, ErrCompensationUnavailable
 	}
 	var projection MarketingUsageProjection
-	if err = lockForUpdate(tx).Where("funding_id = ? AND version = ?", funding.ID, funding.Revision).First(&projection).Error; err != nil {
+	if facts != nil {
+		var exists bool
+		projection, exists = facts.projections[funding.ID]
+		if !exists {
+			return nil, ErrCompensationUnavailable
+		}
+	} else if err = compensationQuery(tx).Where("funding_id = ? AND version = ?", funding.ID, funding.Revision).First(&projection).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrCompensationUnavailable
 		}
@@ -296,24 +329,10 @@ func compensationCandidate(tx *gorm.DB, funding MarketingFunding, rule Compensat
 	if err != nil || key != funding.RequestKey || log.UserId != funding.UserID || log.ModelName == "" || log.Quota != int(funding.SettledQuota) {
 		return nil, ErrMarketingReview
 	}
-	var evidence struct {
-		Text        bool `json:"compensation_text"`
-		Known       bool `json:"usage_confirmed"`
-		OutputKnown bool `json:"compensation_output_known"`
-	}
-	_, usageJSON, hasKind := strings.Cut(funding.UsageEvidence, ":")
-	if automatic && (!hasKind || common.UnmarshalJsonStr(usageJSON, &evidence) != nil) {
+	if automatic && (log.CompletionTokens < 0 || log.CompletionTokens > rule.OutputTokenMax || (!rule.CompensateClientGone && compensationClientGone(funding, log))) {
 		return nil, ErrCompensationUnavailable
 	}
-	var usageFlags struct {
-		Unknown bool `json:"usage_quantity_unknown"`
-	}
-	if automatic && (common.UnmarshalJsonStr(log.Other, &usageFlags) != nil || usageFlags.Unknown) {
-		return nil, ErrCompensationUnavailable
-	}
-	if automatic && (!evidence.Text || !evidence.Known || !evidence.OutputKnown || log.CompletionTokens < 0 || log.CompletionTokens > rule.OutputTokenMax) {
-		return nil, ErrCompensationUnavailable
-	}
+
 	var pricing struct {
 		Money MarketingMoneySnapshot `json:"display_money"`
 		Model string                 `json:"model"`
@@ -334,11 +353,15 @@ func compensationCandidate(tx *gorm.DB, funding MarketingFunding, rule Compensat
 		candidate.Category = "limited"
 	}
 	var debits []MarketingDebit
-	if err = lockForUpdate(tx).Where("funding_id = ?", funding.ID).Order("id").Find(&debits).Error; err != nil {
+	if facts != nil {
+		debits = facts.debits[funding.ID]
+	} else if err = compensationQuery(tx).Where("funding_id = ?", funding.ID).Order("id").Find(&debits).Error; err != nil {
 		return nil, err
 	}
 	var allocations []MarketingAllocation
-	if err = lockForUpdate(tx).Where("funding_id = ?", funding.ID).Find(&allocations).Error; err != nil {
+	if facts != nil {
+		allocations = facts.allocations[funding.ID]
+	} else if err = compensationQuery(tx).Where("funding_id = ?", funding.ID).Find(&allocations).Error; err != nil {
 		return nil, err
 	}
 	allocated := map[int64]int64{}
@@ -349,7 +372,9 @@ func compensationCandidate(tx *gorm.DB, funding MarketingFunding, rule Compensat
 		allocated[allocation.GiftID] += allocation.ConsumedQuota
 	}
 	var ledger []MarketingLedgerEntry
-	if err = lockForUpdate(tx).Where("funding_id = ?", funding.ID).Find(&ledger).Error; err != nil {
+	if facts != nil {
+		ledger = facts.ledger[funding.ID]
+	} else if err = compensationQuery(tx).Where("funding_id = ?", funding.ID).Find(&ledger).Error; err != nil {
 		return nil, err
 	}
 	charged, reversed := map[int64]int64{}, map[int64]int64{}
@@ -403,7 +428,13 @@ func compensationCandidate(tx *gorm.DB, funding MarketingFunding, rule Compensat
 			candidate.PaidQuota += quota
 		} else {
 			var gift MarketingGift
-			if err = lockForUpdate(tx).First(&gift, debit.GiftID).Error; err != nil {
+			if facts != nil {
+				var exists bool
+				gift, exists = facts.gifts[debit.GiftID]
+				if !exists {
+					return nil, ErrCompensationUnavailable
+				}
+			} else if err = compensationQuery(tx).First(&gift, debit.GiftID).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return nil, ErrCompensationUnavailable
 				}
@@ -474,23 +505,24 @@ type CompensationCandidatesResult struct {
 }
 
 func ListCompensationCandidates(tx *gorm.DB, actorID int, admin bool, rule CompensationRule, filter CompensationFilter, now int64) (*CompensationCandidatesResult, error) {
+	return listCompensationCandidates(tx, actorID, admin, !admin, rule, filter, now)
+}
+
+func listCompensationCandidates(tx *gorm.DB, actorID int, allOwners, automatic bool, rule CompensationRule, filter CompensationFilter, now int64) (*CompensationCandidatesResult, error) {
 	if rule.Validate() != nil || now <= 0 || filter.StartsAt < 0 || filter.EndsAt < 0 || (filter.StartsAt > 0 && filter.EndsAt > 0 && filter.StartsAt > filter.EndsAt) || len(filter.Keyword) > 512 {
 		return nil, ErrMarketingInput
 	}
-	if admin {
-		if err := AuthorizeMarketingAdmin(tx, actorID); err != nil {
-			return nil, err
-		}
-	} else {
-		if err := AuthorizeMarketingUser(tx, actorID); err != nil {
-			return nil, err
-		}
+	if !automatic && filter.PageSize > 0 && (filter.Page < 1 || filter.PageSize > 200) {
+		return nil, ErrMarketingInput
+	}
+	if err := authorizeCompensationActor(tx, actorID, allOwners); err != nil {
+		return nil, err
 	}
 	result := &CompensationCandidatesResult{Items: []CompensationCandidate{}, Summary: []CompensationSummary{}, Rule: rule, Models: []string{}, Page: filter.Page, PageSize: filter.PageSize}
 	if err := tx.Model(&Ability{}).Where("enabled = ?", true).Distinct("model").Order("model").Pluck("model", &result.Models).Error; err != nil {
 		return nil, err
 	}
-	if !admin && !rule.Enabled {
+	if automatic && !rule.Enabled {
 		return result, nil
 	}
 	location, err := time.LoadLocation("Asia/Shanghai")
@@ -498,62 +530,79 @@ func ListCompensationCandidates(tx *gorm.DB, actorID int, admin bool, rule Compe
 		return nil, err
 	}
 	lower := filter.StartsAt
-	if !admin {
+	if automatic {
 		today := time.Unix(now, 0).In(location)
 		midnight := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, location)
 		lower = max(rule.StartsAt, midnight.AddDate(0, 0, 1-rule.RecentDays).Unix())
 	}
+	var actor User
+	if allOwners {
+		if err = tx.Select("id", "role").First(&actor, actorID).Error; err != nil {
+			return nil, err
+		}
+	}
+	keyword := strings.ToLower(strings.TrimSpace(filter.Keyword))
 	var after int64
 	for {
 		var funds []MarketingFunding
-		query := tx.Where("id > ? AND state = ? AND settled_quota > ? AND qualified_at >= ?", after, "settled", 0, lower)
-		if !admin {
+		query := tx.Where("id > ? AND state = ? AND settled_quota > ? AND settled_quota <= ? AND qualified_at >= ? AND qualified_at <= ? AND final_observed = ? AND cost_known = ? AND realtime = ? AND reserved_quota = ? AND actual_quota = settled_quota AND token_id >= ?", after, "settled", 0, common.MaxWalletQuota, lower, now, true, true, false, 0, 0)
+		if !allOwners {
 			query = query.Where("user_id = ?", actorID)
+		} else {
+			owners := tx.Session(&gorm.Session{NewDB: true}).Model(&User{}).Select("id").Where("status = ?", common.UserStatusEnabled)
+			if actor.Role != common.RoleRootUser {
+				owners = owners.Where("role < ?", actor.Role)
+			}
+			query = query.Where("user_id IN (?)", owners)
 		}
+		existing := tx.Session(&gorm.Session{NewDB: true}).Model(&CompensationRecord{}).Select("1").Where("compensation_records.funding_id = marketing_v2_funding.id")
+		query = query.Where("NOT EXISTS (?)", existing)
 		if filter.EndsAt > 0 {
 			query = query.Where("qualified_at <= ?", filter.EndsAt)
 		}
-		if err = query.Order("id").Limit(200).Find(&funds).Error; err != nil {
+		if err = query.Order("id").Limit(compensationQueryBatchSize).Find(&funds).Error; err != nil {
 			return nil, err
 		}
-		for _, funding := range funds {
-			after = funding.ID
-			candidate, candidateErr := compensationCandidate(tx, funding, rule, now, !admin)
-			if errors.Is(candidateErr, ErrCompensationUnavailable) || errors.Is(candidateErr, gorm.ErrRecordNotFound) {
-				continue
+		if len(funds) == 0 {
+			break
+		}
+		after = funds[len(funds)-1].ID
+		selected := funds
+		if len(selected) > 0 {
+			facts, err := loadCompensationFacts(tx, selected)
+			if err != nil {
+				return nil, err
 			}
-			if candidateErr != nil {
-				return nil, candidateErr
-			}
-			if admin {
-				var actor User
-				if err = tx.First(&actor, actorID).Error; err != nil {
-					return nil, err
-				}
-				var target User
-				if err = tx.First(&target, candidate.UserID).Error; err != nil {
-					return nil, err
-				}
-				if actor.Role != common.RoleRootUser && actor.Role <= target.Role {
+			pageTx := tx.Session(&gorm.Session{}).Set(compensationFactsKey, facts).Session(&gorm.Session{})
+			for _, fund := range selected {
+				candidate, candidateErr := compensationCandidate(pageTx, fund, rule, now, automatic)
+				if errors.Is(candidateErr, ErrCompensationUnavailable) || errors.Is(candidateErr, gorm.ErrRecordNotFound) {
 					continue
 				}
+				if candidateErr != nil {
+					return nil, candidateErr
+				}
+				if filter.Model != "" && candidate.Model != filter.Model {
+					continue
+				}
+				if keyword != "" && !strings.Contains(strings.ToLower(candidate.RequestID), keyword) && !strings.Contains(strings.ToLower(candidate.Username), keyword) && !strings.Contains(strings.ToLower(candidate.Email), keyword) && !strings.Contains(strconv.Itoa(candidate.UserID), keyword) {
+					continue
+				}
+				result.Items = append(result.Items, *candidate)
 			}
-			if filter.Model != "" && candidate.Model != filter.Model {
-				continue
-			}
-			keyword := strings.ToLower(strings.TrimSpace(filter.Keyword))
-			if keyword != "" && !strings.Contains(strings.ToLower(candidate.RequestID), keyword) && !strings.Contains(strings.ToLower(candidate.Username), keyword) && !strings.Contains(strings.ToLower(candidate.Email), keyword) && !strings.Contains(strconv.Itoa(candidate.UserID), keyword) {
-				continue
-			}
-			result.Items = append(result.Items, *candidate)
 		}
-		if len(funds) < 200 {
+		if len(funds) < compensationQueryBatchSize {
 			break
 		}
 	}
-	if !admin {
-		// Higher remaining fee first, then immutable funding ID: reproducible ties.
+	if automatic {
 		slices.SortFunc(result.Items, func(a, b CompensationCandidate) int {
+			if a.UserID < b.UserID {
+				return -1
+			}
+			if a.UserID > b.UserID {
+				return 1
+			}
 			if a.TotalQuota > b.TotalQuota {
 				return -1
 			}
@@ -568,23 +617,35 @@ func ListCompensationCandidates(tx *gorm.DB, actorID int, admin bool, rule Compe
 			}
 			return 0
 		})
-		used := map[string]int{}
-		var records []CompensationRecord
-		if err = lockForUpdate(tx).Where("user_id = ? AND limited = ?", actorID, true).Find(&records).Error; err != nil {
-			return nil, err
+		type allowanceDay struct {
+			owner int
+			day   string
 		}
-		for _, record := range records {
-			used[record.OccurrenceDay]++
+		used := map[allowanceDay]int{}
+		owners := []int{}
+		for _, item := range result.Items {
+			owners = append(owners, item.UserID)
+		}
+		slices.Sort(owners)
+		owners = slices.Compact(owners)
+		for start := 0; start < len(owners); start += 200 {
+			var records []CompensationRecord
+			if err = compensationQuery(tx).Select("user_id", "occurrence_day").Where("user_id IN ? AND limited = ?", owners[start:min(start+200, len(owners))], true).Find(&records).Error; err != nil {
+				return nil, err
+			}
+			for _, record := range records {
+				used[allowanceDay{record.UserID, record.OccurrenceDay}]++
+			}
 		}
 		accepted := []CompensationCandidate{}
 		for _, item := range result.Items {
-			day := time.Unix(item.StartedAt, 0).In(location).Format("2006-01-02")
+			key := allowanceDay{item.UserID, time.Unix(item.StartedAt, 0).In(location).Format("2006-01-02")}
 			if item.Category == "limited" {
-				if used[day] >= rule.RemainingLimit {
+				if used[key] >= rule.RemainingLimit {
 					result.Omitted++
 					continue
 				}
-				used[day]++
+				used[key]++
 			}
 			accepted = append(accepted, item)
 		}
@@ -608,7 +669,7 @@ func ListCompensationCandidates(tx *gorm.DB, actorID int, admin bool, rule Compe
 	}
 	result.Total = len(result.Items)
 	result.Summary = CompensationSummaries(result.Items)
-	if admin && filter.PageSize > 0 {
+	if !automatic && filter.PageSize > 0 {
 		if filter.Page < 1 || filter.PageSize > 200 {
 			return nil, ErrMarketingInput
 		}
@@ -637,11 +698,11 @@ func CompensationPreview(tx *gorm.DB, actorID int, manual bool, ids []int64, now
 		return nil, ErrMarketingInput
 	}
 	if manual {
-		if err = AuthorizeMarketingAdmin(tx, actorID); err != nil {
+		if err = authorizeCompensationActor(tx, actorID, true); err != nil {
 			return nil, err
 		}
 	} else {
-		if err = AuthorizeMarketingUser(tx, actorID); err != nil {
+		if err = authorizeCompensationActor(tx, actorID, false); err != nil {
 			return nil, err
 		}
 	}
@@ -666,14 +727,35 @@ func CompensationPreview(tx *gorm.DB, actorID int, manual bool, ids []int64, now
 		for _, fund := range funds {
 			owners = append(owners, fund.UserID)
 		}
-		if err = LockMarketingAccountingUsers(tx, owners); err != nil {
+		candidateTx := tx
+		var readFacts *compensationFacts
+		var readActor User
+		if compensationReadOnly(tx) {
+			facts, loadErr := loadCompensationFacts(tx, funds)
+			if loadErr != nil {
+				return nil, loadErr
+			}
+			readFacts = facts
+			if err = tx.Select("id", "role").First(&readActor, actorID).Error; err != nil {
+				return nil, err
+			}
+			candidateTx = tx.Session(&gorm.Session{}).Set(compensationFactsKey, facts).Session(&gorm.Session{})
+		} else if err = LockMarketingAccountingUsers(tx, owners); err != nil {
 			return nil, err
 		}
 		for _, fund := range funds {
-			if _, err = lockMarketingMaintenanceUsers(tx, actorID, fund.UserID); err != nil {
+			if compensationReadOnly(tx) {
+				target, exists := readFacts.users[fund.UserID]
+				if !exists {
+					return nil, gorm.ErrRecordNotFound
+				}
+				if readActor.Role != common.RoleRootUser && readActor.Role <= target.Role {
+					return nil, ErrMarketingAccess
+				}
+			} else if _, err = lockMarketingMaintenanceUsers(tx, actorID, fund.UserID); err != nil {
 				return nil, err
 			}
-			item, err := compensationCandidate(tx, fund, *rule, now, false)
+			item, err := compensationCandidate(candidateTx, fund, *rule, now, false)
 			if err != nil {
 				return nil, err
 			}
@@ -692,16 +774,16 @@ func ReadCompensationOperation(tx *gorm.DB, actorID int, manual bool, key string
 		return nil, ErrMarketingInput
 	}
 	if manual {
-		if err := AuthorizeMarketingAdmin(tx, actorID); err != nil {
+		if err := authorizeCompensationActor(tx, actorID, true); err != nil {
 			return nil, err
 		}
 	} else {
-		if err := AuthorizeMarketingUser(tx, actorID); err != nil {
+		if err := authorizeCompensationActor(tx, actorID, false); err != nil {
 			return nil, err
 		}
 	}
 	var op CompensationOperation
-	if err := lockForUpdate(tx).Where("operation_key = ? AND actor_id = ? AND manual = ?", key, actorID, manual).First(&op).Error; err != nil {
+	if err := compensationQuery(tx).Where("operation_key = ? AND actor_id = ? AND manual = ?", key, actorID, manual).First(&op).Error; err != nil {
 		return nil, err
 	}
 	var result CompensationOperationResult
@@ -715,6 +797,9 @@ func IssueCompensation(tx *gorm.DB, actorID int, manual bool, input Compensation
 	if tx == nil || tx.Statement == nil {
 		return nil, ErrMarketingTransaction
 	}
+	if compensationReadOnly(tx) {
+		return nil, ErrMarketingTransaction
+	}
 	if _, ok := tx.Statement.ConnPool.(gorm.TxCommitter); !ok {
 		return nil, ErrMarketingTransaction
 	}
@@ -726,11 +811,11 @@ func IssueCompensation(tx *gorm.DB, actorID int, manual bool, input Compensation
 		return nil, err
 	}
 	if manual {
-		if err := AuthorizeMarketingAdmin(tx, actorID); err != nil {
+		if err := authorizeCompensationActor(tx, actorID, true); err != nil {
 			return nil, err
 		}
 	} else {
-		if err := AuthorizeMarketingUser(tx, actorID); err != nil {
+		if err := authorizeCompensationActor(tx, actorID, false); err != nil {
 			return nil, err
 		}
 	}
@@ -746,7 +831,7 @@ func IssueCompensation(tx *gorm.DB, actorID int, manual bool, input Compensation
 		return nil, err
 	}
 	var prior CompensationOperation
-	err = lockForUpdate(tx).Where("operation_key = ?", input.OperationKey).First(&prior).Error
+	err = compensationQuery(tx).Where("operation_key = ?", input.OperationKey).First(&prior).Error
 	if err == nil {
 		if prior.ActorID != actorID || prior.Manual != manual || prior.PayloadHash != payloadHash {
 			return nil, ErrCompensationOperationConflict
@@ -783,11 +868,11 @@ func IssueCompensation(tx *gorm.DB, actorID int, manual bool, input Compensation
 			return nil, ErrMarketingReview
 		}
 		var funding MarketingFunding
-		if err = lockForUpdate(tx).First(&funding, candidate.FundingID).Error; err != nil {
+		if err = compensationQuery(tx).First(&funding, candidate.FundingID).Error; err != nil {
 			return nil, err
 		}
 		var gifts []MarketingGift
-		if err = lockForUpdate(tx).Where("user_id = ?", candidate.UserID).Find(&gifts).Error; err != nil {
+		if err = compensationQuery(tx).Where("user_id = ?", candidate.UserID).Find(&gifts).Error; err != nil {
 			return nil, err
 		}
 		var remaining int64
@@ -804,7 +889,7 @@ func IssueCompensation(tx *gorm.DB, actorID int, manual bool, input Compensation
 		for i := range candidate.Sources {
 			source := &candidate.Sources[i]
 			var debit MarketingDebit
-			if err = lockForUpdate(tx).First(&debit, source.DebitID).Error; err != nil {
+			if err = compensationQuery(tx).First(&debit, source.DebitID).Error; err != nil {
 				return nil, err
 			}
 			if debit.FundingID != candidate.FundingID || debit.Quota-debit.ReversedQuota != source.Quota {
@@ -820,7 +905,7 @@ func IssueCompensation(tx *gorm.DB, actorID int, manual bool, input Compensation
 			}
 			if source.OriginalGiftID != 0 {
 				var original MarketingGift
-				if err = lockForUpdate(tx).First(&original, source.OriginalGiftID).Error; err != nil {
+				if err = compensationQuery(tx).First(&original, source.OriginalGiftID).Error; err != nil {
 					return nil, err
 				}
 				originalMoney, err := MarketingGiftConversion(original)
@@ -900,11 +985,11 @@ func ListCompensationRecords(tx *gorm.DB, actorID int, admin bool, filter Compen
 		return nil, ErrMarketingInput
 	}
 	if admin {
-		if err := AuthorizeMarketingAdmin(tx, actorID); err != nil {
+		if err := authorizeCompensationActor(tx, actorID, true); err != nil {
 			return nil, err
 		}
 	} else {
-		if err := AuthorizeMarketingUser(tx, actorID); err != nil {
+		if err := authorizeCompensationActor(tx, actorID, false); err != nil {
 			return nil, err
 		}
 	}
@@ -958,45 +1043,7 @@ func PreviewCompensationRule(tx *gorm.DB, actorID int, rule CompensationRule, no
 	if _, err := ReadCompensationRule(tx); err != nil {
 		return nil, err
 	}
-	if err := AuthorizeMarketingAdmin(tx, actorID); err != nil {
-		return nil, err
-	}
-	if err := rule.Validate(); err != nil {
-		return nil, err
-	}
-	result := &CompensationCandidatesResult{Rule: rule, Items: []CompensationCandidate{}, Summary: []CompensationSummary{}, Models: []string{}}
-	if err := tx.Model(&Ability{}).Where("enabled = ?", true).Distinct("model").Order("model").Pluck("model", &result.Models).Error; err != nil {
-		return nil, err
-	}
-	var actor User
-	if err := tx.First(&actor, actorID).Error; err != nil {
-		return nil, err
-	}
-	var owners []int
-	if err := tx.Model(&MarketingFunding{}).Where("state = ? AND qualified_at >= ?", "settled", rule.StartsAt).Distinct("user_id").Order("user_id").Pluck("user_id", &owners).Error; err != nil {
-		return nil, err
-	}
-	for _, owner := range owners {
-		var user User
-		if err := tx.First(&user, owner).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				continue
-			}
-			return nil, err
-		}
-		if user.Status != common.UserStatusEnabled || (actor.Role != common.RoleRootUser && actor.Role <= user.Role) {
-			continue
-		}
-		list, err := ListCompensationCandidates(tx, owner, false, rule, CompensationFilter{}, now)
-		if err != nil {
-			return nil, err
-		}
-		result.Items = append(result.Items, list.Items...)
-		result.Omitted += list.Omitted
-	}
-	result.Total = len(result.Items)
-	result.Summary = CompensationSummaries(result.Items)
-	return result, nil
+	return listCompensationCandidates(tx, actorID, true, true, rule, CompensationFilter{}, now)
 }
 
 // CompensationSummary never adds amounts across currencies. Exact decimals are
