@@ -138,22 +138,22 @@ func ProcessStreamResponse(streamResponse dto.ChatCompletionsStreamResponse, res
 }
 
 func processTokenData(info *relaycommon.RelayInfo, data string, responseTextBuilder *strings.Builder, toolCount *int) error {
-	switch info.RelayMode {
-	case relayconstant.RelayModeChatCompletions:
-		var streamResponse dto.ChatCompletionsStreamResponse
-		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
+	if info.RelayMode == relayconstant.RelayModeCompletions {
+		var response dto.CompletionsStreamResponse
+		if err := common.UnmarshalJsonStr(data, &response); err != nil {
 			return err
 		}
-		info.ObserveResponseModel(streamResponse.Model)
-		return ProcessStreamResponse(streamResponse, responseTextBuilder, toolCount)
-	case relayconstant.RelayModeCompletions:
-		var streamResponse dto.CompletionsStreamResponse
-		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
-			return err
-		}
-		processCompletionsStreamResponse(streamResponse, responseTextBuilder)
+		processCompletionsStreamResponse(response, responseTextBuilder)
+		return nil
 	}
-	return nil
+	// This parser handles the upstream OpenAI format. The inbound route may
+	// be Claude (RelayModeUnknown) or Gemini and must still count this output.
+	var response dto.ChatCompletionsStreamResponse
+	if err := common.UnmarshalJsonStr(data, &response); err != nil {
+		return err
+	}
+	info.ObserveResponseModel(response.Model)
+	return ProcessStreamResponse(response, responseTextBuilder, toolCount)
 }
 
 func processCompletionsStreamResponse(streamResponse dto.CompletionsStreamResponse, responseTextBuilder *strings.Builder) {

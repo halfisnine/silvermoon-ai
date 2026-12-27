@@ -120,11 +120,25 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var toolCount int
 	var usage = &dto.Usage{}
 	var lastStreamData string
+	var failedUsageFrame string
+	var failedUsage *dto.Usage
 	var secondLastStreamData string // 保留倒数第二个stream data；部分兼容网关把完整usage放在倒数第二个事件
 	seenStreamToolCalls := make(map[string]struct{})
 	var streamFunctionCallNames []string
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+		if apiErr := helper.UpstreamResponseError(c, []byte(data)); apiErr != nil {
+			var errorUsage struct {
+				Usage *dto.Usage `json:"usage"`
+			}
+			if common.UnmarshalJsonStr(data, &errorUsage) == nil && service.ValidUsage(errorUsage.Usage) {
+				failedUsage = errorUsage.Usage
+				failedUsageFrame = data
+			}
+			helper.RecordStreamResponseError(info, apiErr)
+			sr.Stop(nil)
+			return
+		}
 		if lastStreamData != "" {
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
 				common.SysLog(common.LogText("error handling stream format: %s", err.Error()))
@@ -149,9 +163,11 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 
 	// 处理最后的响应
 	shouldSendLastResp := true
-	if err := handleLastResponse(lastStreamData, &responseId, &createAt, &systemFingerprint, &model, &usage,
-		&containStreamUsage, info, &shouldSendLastResp); err != nil {
-		logger.LogError(c, common.LogText("error handling last response: %s, lastStreamData: [%s]", err.Error(), lastStreamData))
+	if lastStreamData != "" {
+		if err := handleLastResponse(lastStreamData, &responseId, &createAt, &systemFingerprint, &model, &usage,
+			&containStreamUsage, info, &shouldSendLastResp); err != nil {
+			logger.LogError(c, common.LogText("error handling last response: %s", err.Error()))
+		}
 	}
 
 	// 部分兼容网关把完整的累计usage附在倒数第二个事件上，随后发送一个空的最后事件。
@@ -177,10 +193,31 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		}
 	}
 
-	if info.RelayFormat == types.RelayFormatOpenAI {
-		if shouldSendLastResp {
-			_ = sendStreamData(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
+	// The error frame is later than the buffered normal frame. Merge its
+	// cumulative usage last, preserving older fields it did not report.
+	if failedUsage != nil {
+		usage = dto.MergeUsageNonZero(usage, failedUsage)
+		containStreamUsage = true
+		usageFrame = failedUsageFrame
+	}
+
+	if info.UpstreamResponseError != nil {
+		// Deliver the real pending chunk through the requested conversion;
+		// successful finalization would synthesize an incorrect completion.
+		if lastStreamData != "" && shouldSendLastResp {
+			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
+				info.StreamStatus.RecordError(err.Error())
+			}
 		}
+	} else if info.RelayFormat == types.RelayFormatOpenAI && shouldSendLastResp {
+		_ = sendStreamData(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
+	}
+
+	if info.UpstreamResponseError != nil && service.IsViolationFeeCode(service.NormalizeViolationFeeError(info.UpstreamResponseError).GetErrorCode()) {
+		return nil, info.UpstreamResponseError
+	}
+	if info.UpstreamResponseError != nil && responseTextBuilder.Len() == 0 && toolCount == 0 && !containStreamUsage {
+		return nil, info.UpstreamResponseError
 	}
 
 	if !containStreamUsage {
@@ -201,7 +238,9 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		info.CountBillableToolCall(dto.BuildInCallFunctionCall, name)
 	}
 
-	HandleFinalResponse(c, info, lastStreamData, responseId, createAt, model, systemFingerprint, usage, containStreamUsage)
+	if info.UpstreamResponseError == nil {
+		HandleFinalResponse(c, info, lastStreamData, responseId, createAt, model, systemFingerprint, usage, containStreamUsage)
+	}
 
 	return usage, nil
 }
@@ -288,8 +327,24 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 
-	if oaiError := simpleResponse.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
-		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
+	if apiErr := helper.UpstreamResponseError(c, responseBody); apiErr != nil {
+		apiErr = service.NormalizeViolationFeeError(apiErr)
+		if service.IsViolationFeeCode(apiErr.GetErrorCode()) {
+			return nil, apiErr
+		}
+		if !service.HasBillableResponseUsage(info, &simpleResponse.Usage) {
+			return nil, apiErr
+		}
+		if info.StreamStatus == nil {
+			info.StreamStatus = relaycommon.NewStreamStatus()
+		}
+		helper.RecordStreamResponseError(info, apiErr)
+		service.ObserveCompensationOutput(info, responseBody, "usage.completion_tokens", "usage.output_tokens")
+		if !service.CompleteTokenUsageEvidence([]byte(ojson.GetBytes(responseBody, "usage").Raw)) {
+			common.SetContextKey(c, constant.ContextKeyEstimatedBillingUsage, true)
+		}
+		applyUsagePostProcessing(info, &simpleResponse.Usage, responseBody)
+		return &simpleResponse.Usage, nil
 	}
 	// Parsing JSON (or seeing usage) does not establish protocol completion.
 	// Keep missing chat/completion terminals abnormal in diagnostics without

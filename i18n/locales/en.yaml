@@ -100,3 +100,5 @@ funding.debt: "Your account has unpaid charges. Please add funds before starting
 funding.access: "This account or API token cannot start a new request."
 funding.conflict: "This request has already been submitted or finalized. Do not resubmit it automatically."
 funding.input: "Invalid funding request."
+
+relay.upstream_response_failed: "Upstream reported a failed response"

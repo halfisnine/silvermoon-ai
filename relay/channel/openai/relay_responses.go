@@ -31,8 +31,17 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
-	if oaiError := responsesResponse.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
-		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
+	if apiErr := helper.UpstreamResponseError(c, responseBody); apiErr != nil {
+		knownUsage := &dto.Usage{}
+		service.ApplyResponsesUsage(knownUsage, responsesResponse.Usage)
+		if knownUsage.TotalTokens == 0 && len(responsesResponse.Output) == 0 {
+			return nil, apiErr
+		}
+		if info.StreamStatus == nil {
+			info.StreamStatus = relaycommon.NewStreamStatus()
+		}
+		helper.RecordStreamResponseError(info, apiErr)
+		info.UpstreamResponseErrorSent = true
 	}
 
 	if info.StreamStatus == nil {
@@ -99,6 +108,16 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
 		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
+		if apiErr := helper.UpstreamResponseError(c, []byte(data)); apiErr != nil {
+			helper.RecordStreamResponseError(info, apiErr)
+			if writeErr := helper.ResponseChunkData(c, streamResponse, data); writeErr != nil {
+				sr.Stop(writeErr)
+				return
+			}
+			info.UpstreamResponseErrorSent = true
+			sr.Stop(nil)
+			return
+		}
 		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
 			sr.Stop(err)
 			return
@@ -111,7 +130,11 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
 	info.StreamStatus.RequireTerminal()
-	return accumulator.Finish(), nil
+	usage := accumulator.Finish()
+	if info.UpstreamResponseError != nil && !service.HasBillableResponseUsage(info, usage) {
+		return nil, info.UpstreamResponseError
+	}
+	return usage, nil
 }
 
 func rewriteSGLangResponsesCreatedAt(info *relaycommon.RelayInfo, payload []byte, path string, createdAt dto.IntValue) []byte {
